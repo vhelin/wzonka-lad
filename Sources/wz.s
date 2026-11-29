@@ -165,6 +165,13 @@ gb_emu:		movem.l	d2-d7/a2-a6,-(SP)
 		move.l	a0,cli_load
 
 		move.l	exec_base,a6
+		moveq.l	#39,d7
+		cmp.w	#39,LIB_VERSION(a6)
+		bhs.s	open_host_libs
+		moveq.l	#37,d7
+		move.b	#1,legacy_v37
+		move.l	#gb_screen_v37,gb_screen_tags+4
+open_host_libs:
 		lea	disk_font_name,a1
 		moveq.l	#0,d0
 		jsr	OpenLibrary(a6)
@@ -172,19 +179,19 @@ gb_emu:		movem.l	d2-d7/a2-a6,-(SP)
 		beq.w	missing_diskfont
 
 		lea	dos_name,a1
-		moveq.l	#39,d0
+		move.l	d7,d0
 		jsr	OpenLibrary(a6)
 		move.l	d0,dos_base
 		beq.w	missing_dos
 
 		lea	graphics_name,a1
-		moveq.l	#39,d0
+		move.l	d7,d0
 		jsr	OpenLibrary(a6)
 		move.l	d0,graphics_base
 		beq.w	missing_graphics
 
 		lea	intuition_name,a1
-		moveq.l	#39,d0
+		move.l	d7,d0
 		jsr	OpenLibrary(a6)
 		move.l	d0,intuition_base
 		beq.w	missing_intuition
@@ -196,7 +203,7 @@ gb_emu:		movem.l	d2-d7/a2-a6,-(SP)
 		beq.w	missing_reqtools
 
 		lea	gad_tools_name,a1
-		moveq.l	#38,d0
+		move.l	d7,d0
 		jsr	OpenLibrary(a6)
 		move.l	d0,gad_tools_base
 		beq.w	missing_gadtools
@@ -220,10 +227,13 @@ gb_emu:		movem.l	d2-d7/a2-a6,-(SP)
 		jsr	OpenLibrary(a6)
 		move.l	d0,xpk_master_base
 
+		tst.b	legacy_v37
+		bne.s	no_cyber_library
 		lea	cyber_name,a1
 		moveq.l	#0,d0
 		jsr	OpenLibrary(a6)
 		move.l	d0,cyber_base
+no_cyber_library:
 
 		IFGT	GAMEBOY_SERIAL
 
@@ -576,11 +586,14 @@ rt_f_alc_req:	tst.l	(a5)
 		beq.w	quit
 		bra.s	rt_f_alc_req
 
-rt_f_alc_done:	move.l	#RT_SCREENMODEREQ,d0
+rt_f_alc_done:	tst.b	legacy_v37
+		bne.s	rt_alloc_done
+		move.l	#RT_SCREENMODEREQ,d0
 		moveq.l	#0,d1
 		jsr	rtAllocRequestA(a6)
 		move.l	d0,request_ptr_sm
 		beq.w	quit
+rt_alloc_done:
 
 ;���������������������������������������������������������������������������������������
 ;		create the back pattern map
@@ -724,8 +737,9 @@ xpk_count_xit:
 
 		move.l	graphics_base,a6
 		move.l	pub_screen_lock,a5
-		lea	sc_ViewPort(a5),a5
-		move.l	vp_ColorMap(a5),a5
+		tst.b	legacy_v37
+		bne.s	startup_match_pens
+		move.l	sc_ViewPort+vp_ColorMap(a5),a5
 		lea	gameboy_colours,a4		;input (0.B, r.B, g.B, b.B).
 		lea	pen_list,a3			;output (.B).
 		moveq.l	#8-1,d7
@@ -744,6 +758,10 @@ obtain_pens:	move.l	a5,a0
 		jsr	ObtainBestPenA(a6)
 		move.b	d0,(a3)+
 		dbra	d7,obtain_pens
+		bra.s	startup_pens_ready
+startup_match_pens:
+		bsr.w	match_v37_pens
+startup_pens_ready:
 
 ;���������������������������������������������������������������������������������������
 ;		allocate gfx driver memory
@@ -1217,7 +1235,7 @@ register_delay:	movem.l	d0/d1,-(SP)
 ;		message from the menu window
 ;���������������������������������������������������������������������������������������
 
-menu_message:	move.l	exec_base,a6
+menu_message:	move.l	gad_tools_base,a6
 		move.l	d0,a0
 		move.l	im_Class(a0),d0
 
@@ -1229,8 +1247,8 @@ menu_message:	move.l	exec_base,a6
 		move.w	im_Code(a0),d2			;menu id data.
 
 		movem.l	d0-d2,-(SP)
-		move.l	a0,a1				;a1 = message.
-		jsr	ReplyMsg(a6)			;reply to it.
+		move.l	a0,a1
+		jsr	_LVOGT_ReplyIMsg(a6)
 		movem.l	(SP)+,d0-d2
 
 		cmp.l	#IDCMP_GADGETUP,d0
@@ -1241,8 +1259,8 @@ menu_message:	move.l	exec_base,a6
 		beq.s	menu_keys_x
 		bra.w	get_message
 
-menu_quit:	move.l	a0,a1				;a1 = message.
-		jsr	ReplyMsg(a6)			;reply to it.
+menu_quit:	move.l	a0,a1
+		jsr	_LVOGT_ReplyIMsg(a6)
 		bra.w	quit
 
 menu_buttons_x:	moveq.l	#0,d0
@@ -1455,41 +1473,61 @@ wzonka_box_apply:
 ;���������������������������������������������������������������������������������������
 
 function_message:
-		move.l	exec_base,a6
+		move.l	gad_tools_base,a6
 		move.l	d0,a1
 		move.l	im_Class(a1),d0
 
 		cmp.l	#IDCMP_CLOSEWINDOW,d0
-		beq.s	function_quit
+		beq.s	function_quit_gt
 
 		move.l	im_IAddress(a1),d1		;address of a gadget.
+		move.w	im_Code(a1),function_gadget_code
 
 		movem.l	d0/d1,-(SP)
-		jsr	ReplyMsg(a6)			;reply to it.
+		jsr	_LVOGT_ReplyIMsg(a6)
 		movem.l	(SP)+,d0/d1
 
 		cmp.l	#IDCMP_GADGETUP,d0
 		beq.s	get_function_message
 		cmp.l	#IDCMP_GADGETDOWN,d0
 		beq.s	get_function_message
-		cmp.l	#IDCMP_MOUSEBUTTONS,d0
-		beq.s	get_function_message
 		cmp.l	#IDCMP_MOUSEMOVE,d0
+		bne.w	get_message
+		tst.l	d1
+		beq.w	get_message
+		cmp.l	#"GFX!",function_status
+		beq.s	function_gfx_slider
+		IFEQ	GAMEBOY_USERS
+		cmp.l	#"SFX!",function_status
+		bne.w	get_message
+		cmp.l	sfx_g_y_hz,d1
 		beq.s	get_function_message
+		cmp.l	sfx_g_volume,d1
+		beq.s	get_function_message
+		ENDC
 		bra.w	get_message
+function_gfx_slider:
+		cmp.l	gfx_g_scanline_x,d1
+		beq.s	get_function_message
+		cmp.l	gfx_g_frame_skip,d1
+		bne.w	get_message
 
 get_function_message:
+		tst.l	d1
+		beq.w	get_message
 		moveq.l	#0,d0
 		move.l	d1,a0
 		move.w	gg_GadgetID(a0),d0		;d0 = gadget id.
 		move.l	function_jmp,a0
 		jmp	([a0,d0.l*4])
 
-		cmp.l	#IDCMP_CLOSEWINDOW,d0
-		beq.s	function_quit
+function_quit_gt:
+		jsr	_LVOGT_ReplyIMsg(a6)
+		bra.s	function_close
 
 function_quit:	jsr	ReplyMsg(a6)
 
+function_close:
 		bsr.w	gadgets_rmv
 
 		move.l	function_ptr,a5
@@ -1556,6 +1594,30 @@ alloc_bit_map_other:
 		move.l	d0,(a5)
 		rts
 
+alloc_v37_preview_bitmap:
+		movem.l	d4/d7,-(SP)
+		moveq.l	#0,d4
+		move.b	bm_Depth(a4),d4
+		move.l	d4,d0
+		mulu.w	#gfx_preview_width/8,d0
+		add.l	#bm_SIZEOF,d0
+		move.l	#MEMF_CHIP!MEMF_CLEAR,d1
+		move.l	exec_base,a6
+		jsr	AllocVec(a6)
+		move.l	d0,(a5)
+		beq.s	alloc_v37_preview_done
+
+		move.l	d0,a0
+		lea	bm_SIZEOF(a0),a1
+		move.l	d4,d0
+		move.l	#gfx_preview_width,d1
+		moveq.l	#1,d2
+		bsr.w	init_bit_map
+alloc_v37_preview_done:
+		movem.l	(SP)+,d4/d7
+		move.l	(a5),d0
+		rts
+
 ;���������������������������������������������������������������������������������������
 ;		init the given bitmap
 ;		INPUT:
@@ -1593,7 +1655,17 @@ init_bit_map_pt:move.l	a1,(a2)+
 
 gadget_crt:	move.l	gad_tools_base,a6
 
-gadget_crt_s:	move.l	univ_gadget,a1
+gadget_crt_s:	tst.b	legacy_v37
+		beq.s	gadget_crt_read
+		cmpa.l	#gfx_gadgets,a4
+		bne.s	gadget_crt_v37_select
+		lea	gfx_refresh_gadget,a4
+gadget_crt_v37_select:
+		cmpa.l	#gfx_select_gadget,a4
+		bne.s	gadget_crt_read
+		lea	gfx_reset_gadget,a4
+gadget_crt_read:
+		move.l	univ_gadget,a1
 		move.w	(a4)+,gng_LeftEdge(a1)		;x.
 		beq.w	gadget_crt_x			;end of gadgets.
 		move.w	(a4)+,gng_TopEdge(a1)		;y.
@@ -2400,6 +2472,8 @@ allocate_gg_linked_list_shell_error:
 ;���������������������������������������������������������������������������������������
 
 set_window_pointer:
+		tst.b	legacy_v37
+		bne.s	set_window_pointer_exit
 		tst.l	(a0)
 		beq.s	set_window_pointer_exit
 
@@ -2412,6 +2486,8 @@ set_window_pointer_exit:
 		rts
 
 clear_window_pointer:
+		tst.b	legacy_v37
+		bne.s	clear_window_pointer_exit
 		tst.l	(a0)
 		beq.s	clear_window_pointer_exit
 
@@ -2955,7 +3031,8 @@ dbuf_clear:	clr.l	(a5)+
 center_screen:	clr.l	gb_taglist_x+4
 
 		move.l	graphics_base,a6
-		move.l	gb_screen_id+4,d0
+		move.l	gb_screen_tags+4,a0
+		move.l	4(a0),d0
 		jsr	FindDisplayInfo(a6)
 		move.l	d0,display_info_handle
 		beq.s	center_screen_exit
@@ -2964,7 +3041,7 @@ center_screen:	clr.l	gb_taglist_x+4
 		move.l	dimension_info,a1
 		move.l	#dim_SIZEOF,d0
 		move.l	#DTAG_DIMS,d1
-		move.l	gb_screen_id,d2
+		moveq.l	#0,d2				;the display handle is supplied.
 		jsr	GetDisplayInfoData(a6)
 		tst.l	d0
 		beq.s	center_screen_exit
@@ -4242,6 +4319,16 @@ menu_edit_gfx_update:
 		bsr.w	gfx_values_update
 		bsr.w	obtain_status_direct		;turn it on/off?
 
+		tst.b	legacy_v37
+		beq.s	menu_edit_gfx_labels
+		lea	gfx_v37_text,a1
+		move.l	intuition_base,a6
+		move.l	function_ptr,a0
+		move.l	wd_RPort(a0),a0
+		moveq.l	#0,d0
+		moveq.l	#0,d1
+		jsr	PrintIText(a6)
+menu_edit_gfx_labels:
 		move.l	intuition_base,a6
 		move.l	function_ptr,a0
 		move.l	wd_RPort(a0),a0
@@ -4334,6 +4421,8 @@ ahi_is_in_system:
 ;���������������������������������������������������������������������������������������
 
 obtain_from_colour_editor:
+		tst.b	legacy_v37
+		bne.w	get_message
 		move.l	exec_base,a6
 		jsr	Forbid(a6)
 
@@ -4363,6 +4452,8 @@ obtain_from_colour_editor:
 ;���������������������������������������������������������������������������������������
 
 get_gfx_screen_mode:
+		tst.b	legacy_v37
+		bne.w	get_message
 		move.l	req_tools_base,a6
 		move.l	request_ptr_sm,a1		;requester.
 		lea	request_smode,a3		;requester title.
@@ -4389,7 +4480,9 @@ no_mode:	bra.w	get_message
 ;		get gfx driver button value
 ;���������������������������������������������������������������������������������������
 
-get_gfx_driver:	move.l	gfx_g_driver,a0
+get_gfx_driver:	tst.b	legacy_v37
+		bne.w	get_message
+		move.l	gfx_g_driver,a0
 		bsr.w	get_mx
 
 		cmp.b	old_render,d0
@@ -4474,6 +4567,11 @@ close_and_free_window_done:
 ;���������������������������������������������������������������������������������������
 
 allocate_gfx_driver_memory:
+		tst.b	legacy_v37
+		beq.s	allocate_selected_driver
+		move.b	#1,old_render			;native game output only.
+		bra.s	allocate_screen
+allocate_selected_driver:
 		move.b	old_render,d0
 		beq.s	allocate_aga
 		cmp.b	#1,d0
@@ -5029,7 +5127,7 @@ misc_patch:	tst.l	cartridge
 		sub.l	a2,a2
 		lea	prefs_g_str_chg,a3
 		move.l	#prefs_str_ptr,4(a3)
-		jsr	GT_GetGadgetAttrsA(a6)
+		bsr.w	get_string_attr
 		move.l	prefs_str_ptr,a0
 		move.w	(a0)+,(a5)+
 		move.b	(a0),(a5)+
@@ -5039,7 +5137,7 @@ misc_patch:	tst.l	cartridge
 		sub.l	a2,a2
 		lea	prefs_g_str_chg,a3
 		move.l	#prefs_str_ptr,4(a3)
-		jsr	GT_GetGadgetAttrsA(a6)
+		bsr.w	get_string_attr
 		move.l	prefs_str_ptr,a0
 		move.w	(a0)+,(a5)+
 		move.b	(a0),(a5)+
@@ -5049,7 +5147,7 @@ misc_patch:	tst.l	cartridge
 		sub.l	a2,a2
 		lea	prefs_g_str_chg,a3
 		move.l	#prefs_str_ptr,4(a3)
-		jsr	GT_GetGadgetAttrsA(a6)
+		bsr.w	get_string_attr
 		move.l	prefs_str_ptr,a0
 		move.w	(a0)+,(a5)+
 		move.b	(a0),(a5)
@@ -5317,7 +5415,15 @@ sfx_jmp_volume:	move.l	sfx_g_volume,a0
 ;		d0	= the value.
 ;���������������������������������������������������������������������������������������
 
-get_checkbox:	move.l	gad_tools_base,a6
+get_checkbox:	tst.b	legacy_v37
+		beq.s	get_checkbox_attr_v39
+		moveq.l	#0,d0
+		btst	#7,gg_Flags+1(a0)		;GFLG_SELECTED in the low byte.
+		sne	d0
+		and.b	#1,d0
+		rts
+get_checkbox_attr_v39:
+		move.l	gad_tools_base,a6
 		move.l	function_ptr,a1
 		sub.l	a2,a2
 		lea	get_checkbox_attr,a3
@@ -5334,7 +5440,9 @@ get_checkbox:	move.l	gad_tools_base,a6
 ;		d0	= the value.
 ;���������������������������������������������������������������������������������������
 
-get_mx:		move.l	gad_tools_base,a6
+get_mx:		tst.b	legacy_v37
+		bne.s	get_gadget_code
+		move.l	gad_tools_base,a6
 		move.l	function_ptr,a1
 		sub.l	a2,a2
 		lea	get_mx_attr,a3
@@ -5351,7 +5459,9 @@ get_mx:		move.l	gad_tools_base,a6
 ;		d0	= the value.
 ;���������������������������������������������������������������������������������������
 
-get_slider:	move.l	gad_tools_base,a6
+get_slider:	tst.b	legacy_v37
+		bne.s	get_gadget_code
+		move.l	gad_tools_base,a6
 		move.l	function_ptr,a1
 		sub.l	a2,a2
 		lea	get_slider_attr,a3
@@ -5368,7 +5478,9 @@ get_slider:	move.l	gad_tools_base,a6
 ;		d0	= the value.
 ;���������������������������������������������������������������������������������������
 
-get_listview:	move.l	gad_tools_base,a6
+get_listview:	tst.b	legacy_v37
+		bne.s	get_gadget_code
+		move.l	gad_tools_base,a6
 		move.l	function_ptr,a1
 		sub.l	a2,a2
 		lea	get_listview_attr,a3
@@ -5376,6 +5488,20 @@ get_listview:	move.l	gad_tools_base,a6
 
 		move.l	listview_attr_value,d0
 		rts
+
+get_gadget_code:
+		moveq.l	#0,d0
+		move.w	function_gadget_code,d0
+		rts
+
+get_string_attr:
+		tst.b	legacy_v37
+		beq.s	get_string_attr_v39
+		move.l	gg_SpecialInfo(a0),a0
+		move.l	si_Buffer(a0),prefs_str_ptr
+		rts
+get_string_attr_v39:
+		jmp	GT_GetGadgetAttrsA(a6)
 
 ;���������������������������������������������������������������������������������������
 ;		sound preferences - select AHI mode
@@ -5703,7 +5829,12 @@ prefs_save_default:
 		ENDIF
 
 		move.l	gb_screen_id+4,(a5)+
-		move.b	old_render,(a5)+
+		move.b	old_render,d0
+		tst.b	legacy_v37
+		beq.s	save_render_choice
+		move.b	v37_saved_render,d0
+save_render_choice:
+		move.b	d0,(a5)+
 		move.b	scaling_status,(a5)+
 		move.b	old_refresh,(a5)+
 		move.b	refresh_scanline,(a5)+
@@ -5895,6 +6026,8 @@ prefs_load_default:
 
 		move.l	(a2)+,gb_screen_id+4
 
+		tst.b	legacy_v37
+		bne.s	prefs_load_render
 		move.l	a2,-(SP)
 		move.l	req_tools_base,a6
 		lea	req_change_screen_mode_tags,a0
@@ -5903,7 +6036,9 @@ prefs_load_default:
 		jsr	rtChangeReqAttrA(a6)		;change to the default dir.
 		move.l	(SP)+,a2
 
+prefs_load_render:
 		move.b	(a2)+,old_render
+		move.b	old_render,v37_saved_render
 		move.b	(a2)+,scaling_status
 		move.b	(a2)+,old_refresh
 		move.b	(a2)+,refresh_scanline
@@ -6113,7 +6248,7 @@ get_prefs_str:	move.l	gad_tools_base,a6
 		sub.l	a2,a2
 		lea	prefs_g_str_chg,a3
 		move.l	#prefs_str_ptr,4(a3)
-		jsr	GT_GetGadgetAttrsA(a6)		;get the new text.
+		bsr.w	get_string_attr
 
 		move.l	d7,a0
 		move.l	prefs_str_ptr,a1
@@ -6372,6 +6507,8 @@ quit:
 		lea	gg_list,a5
 		bsr.w	free_vec
 
+		tst.b	legacy_v37
+		bne.s	no_pens_for_freeing
 		move.l	pub_screen_lock,d0
 		beq.s	no_pens_for_freeing
 		lea	pen_list,a4
@@ -6581,6 +6718,12 @@ free_bit_maps:	tst.l	(a1)
 		beq.s	no_bit_map
 		move.l	(a1),a0
 		clr.l	(a1)
+		tst.b	legacy_v37
+		beq.s	free_bit_map_v39
+		move.l	a0,a1
+		move.l	exec_base,a6
+		jmp	FreeVec(a6)
+free_bit_map_v39:
 		move.l	graphics_base,a6
 		jsr	FreeBitMap(a6)
 no_bit_map:	rts
@@ -7235,6 +7378,8 @@ obtain_status:	subq.b	#1,obtain_status_counter
 		move.b	#4,obtain_status_counter
 
 obtain_status_direct:
+		tst.b	legacy_v37
+		bne.s	obtain_off
 		move.l	exec_base,a6
 		jsr	Forbid(a6)
 
@@ -7355,9 +7500,13 @@ obtain_colours_apply:
 		lea	pen_list,a4
 		lea	gameboy_colours,a3
 		move.l	pub_screen_lock,a5
-		lea	sc_ViewPort(a5),a5
-		move.l	vp_ColorMap(a5),a5
 		move.l	graphics_base,a6
+		tst.b	legacy_v37
+		beq.s	obtain_change_pens_v39
+		bsr.w	match_v37_pens
+		bra.w	write_test_image
+obtain_change_pens_v39:
+		move.l	sc_ViewPort+vp_ColorMap(a5),a5
 		moveq.l	#8-1,d7
 
 obtain_change_pens:
@@ -7383,6 +7532,80 @@ obtain_change_pens:
 		dbra	d7,obtain_change_pens
 
 		bra.w	write_test_image
+
+; a5 = public screen, a6 = graphics.library.
+; V37 cannot reserve pens. Use existing pens without changing Workbench colours.
+match_v37_pens:
+		lea	gameboy_colours,a4
+		lea	pen_list,a3
+		move.l	sc_RastPort+rp_BitMap(a5),a0
+		moveq.l	#0,d1
+		move.b	bm_Depth(a0),d1
+		moveq.l	#1,d2
+		lsl.l	d1,d2				;only pens the bitmap can display.
+		move.l	sc_ViewPort+vp_ColorMap(a5),a5
+		moveq.l	#0,d0
+		move.w	cm_Count(a5),d0
+		cmp.l	d2,d0
+		bls.s	match_v37_pen_count
+		move.l	d2,d0
+match_v37_pen_count:
+		move.l	d0,a2
+		moveq.l	#8-1,d7
+match_v37_colour:
+		move.l	(a4)+,d1
+		bsr.s	rgb24_to_rgb4
+		move.w	d1,d5
+		move.w	#$7fff,d6
+		moveq.l	#0,d4
+		clr.b	(a3)
+match_v37_next_pen:
+		cmpa.l	d4,a2
+		beq.s	match_v37_colour_done
+		move.l	a5,a0
+		move.l	d4,d0
+		jsr	_LVOGetRGB4(a6)
+		move.w	d5,d2
+		moveq.l	#0,d1
+		REPT	3
+		move.w	d0,d3
+		and.w	#$f,d3
+		move.l	d2,a0
+		and.w	#$f,d2
+		sub.w	d2,d3
+		muls.w	d3,d3
+		add.w	d3,d1
+		move.l	a0,d2
+		lsr.w	#4,d2
+		lsr.w	#4,d0
+		ENDR
+		cmp.w	d6,d1
+		bhs.s	match_v37_pen_try_next
+		move.w	d1,d6
+		move.b	d4,(a3)
+		tst.w	d1
+		beq.s	match_v37_colour_done
+match_v37_pen_try_next:
+		addq.l	#1,d4
+		bra.s	match_v37_next_pen
+match_v37_colour_done:
+		addq.l	#1,a3
+		dbra	d7,match_v37_colour
+		rts
+
+rgb24_to_rgb4:
+		move.l	d1,d2
+		lsr.l	#8,d2
+		and.w	#$f0,d2
+		move.l	d1,d3
+		swap	d3
+		and.w	#$f0,d3
+		lsl.w	#4,d3
+		lsr.w	#4,d1
+		and.w	#$f,d1
+		or.w	d2,d1
+		or.w	d3,d1
+		rts
 
 decode_test_image:
 		lea	gfx_game_still_map,a0
@@ -7442,6 +7665,8 @@ write_test_image:
 		move.l	wd_RPort(a4),a4
 		move.l	rp_BitMap(a4),a4
 		lea	gfx_game_still_tmp_map_attr,a5
+		tst.b	legacy_v37
+		bne.s	write_test_image_v37_alloc
 		move.l	#gfx_preview_width,d0
 		bsr.w	alloc_bit_map_other
 		tst.l	d0
@@ -7449,6 +7674,12 @@ write_test_image:
 
 		move.l	d0,a0
 		move.w	#gfx_preview_width/8,bm_BytesPerRow(a0)
+		bra.s	write_test_image_native
+
+write_test_image_v37_alloc:
+		bsr.w	alloc_v37_preview_bitmap
+		tst.l	d0
+		beq.w	write_test_image_no_mem
 
 write_test_image_native:
 		move.l	function_ptr,a0
@@ -12568,15 +12799,15 @@ cyber_name:	dc.b	"cybergraphics.library",0
 
 err_diskfont:	dc.b	"Wzonka-Lad: could not open diskfont.library.",10,0
 		even
-err_dos:	dc.b	"Wzonka-Lad: could not open dos.library v39.",10,0
+err_dos:	dc.b	"Wzonka-Lad: could not open required dos.library (AmigaOS 2.04+).",10,0
 		even
-err_graphics:	dc.b	"Wzonka-Lad: could not open graphics.library v39.",10,0
+err_graphics:	dc.b	"Wzonka-Lad: could not open required graphics.library.",10,0
 		even
-err_intuition:	dc.b	"Wzonka-Lad: could not open intuition.library v39.",10,0
+err_intuition:	dc.b	"Wzonka-Lad: could not open required intuition.library.",10,0
 		even
 err_reqtools:	dc.b	"Wzonka-Lad: could not open reqtools.library v38.",10,0
 		even
-err_gadtools:	dc.b	"Wzonka-Lad: could not open gadtools.library v38.",10,0
+err_gadtools:	dc.b	"Wzonka-Lad: could not open required gadtools.library.",10,0
 		even
 		IFEQ	GAMEBOY_USERS
 err_key:	dc.b	"Wzonka-Lad: Wzonka-Lad.KEY not found in PROGDIR: or L:.",10,0
@@ -12619,6 +12850,11 @@ visual_info:	dc.l	0
 screen_font_y:	dc.l	0
 
 aga_status:	dc.l	0
+legacy_v37:	dc.b	0
+v37_saved_render:
+		dc.b	0
+function_gadget_code:
+		dc.w	0
 function_status:dc.l	0
 function_gad:	dc.l	0
 function_jmp:	dc.l	0
@@ -13161,6 +13397,7 @@ gb_pal:		dc.w	16				;16 colours.
 		dc.w	0				;the first colour.
 gb_pale:	ds.l	3*16				;the colours.
 		dc.l	0				;the end of the list.
+gb_pal_rgb4:	ds.w	16
 
 ;���������������������������������������������������������������������������������������
 ;		universal window tags
@@ -13342,7 +13579,7 @@ menu_title:	dc.b	"Wzonka-Lad 1.13.00"
 		ELSE
 		dc.b	"e"
 		ENDIF
-		dc.b	" (68020)",0
+		dc.b	0
 		even
 
 menu_b_1:	dc.l	0
@@ -13615,7 +13852,7 @@ menu_scr_txt:	dc.b	"Wzonka-Lad 1.13.00"
 		ELSE
 		dc.b	"e"
 		ENDIF
-		dc.b	" (68020) Written by Ville Helin 1996-99",0
+		dc.b	" Written by Ville Helin 1996-99",0
 		even
 
 menu_b_x	=56-16-8
@@ -14440,6 +14677,7 @@ gfx_gadgets:	dc.w	driver_x+53,driver_y-5
 		dc.l	scaling_status
 		dc.l	gfx_g_scaling
 
+gfx_refresh_gadget:
 		dc.w	74,33
 		dc.l	PLACETEXT_RIGHT
 		dc.l	gfx_mode
@@ -14461,6 +14699,7 @@ gfx_gadgets:	dc.w	driver_x+53,driver_y-5
 		dc.l	refresh_scanline
 		dc.l	gfx_g_scanline_x
 
+gfx_select_gadget:
 		dc.w	driver_x+74,driver_y+16
 		dc.l	PLACETEXT_IN
 		dc.l	gfx_select
@@ -14513,6 +14752,12 @@ gfx_load_gadget:
 gfx_load_text:	dc.b	1,0,0,0
 		dc.w	0,0
 		dc.l	font_attr,gfx_load,0
+
+gfx_v37_text:	dc.b	2,0,0,0
+		dc.w	driver_x,driver_y
+		dc.l	font_attr,gfx_v37_label,0
+gfx_v37_label:	dc.b	"Native OS Screen only",0
+		even
 
 gfx_txt_1:	dc.b	2
 		dc.b	0
@@ -15024,7 +15269,7 @@ version_data:	dc.b	"$VER: Wzonka-Lad 1.13.00"
 		ELSE
 		dc.b	"e"
 		ENDIF
-		dc.b	" (28.11.2026)",0
+		dc.b	" (29.11.2026)",0
 		even
 
 ;���������������������������������������������������������������������������������������
@@ -15810,12 +16055,17 @@ gb_taglist_y:	dc.l	SA_Top,0
 		dc.l	SA_Behind,TRUE
 		dc.l	SA_Quiet,TRUE			;no title, no gadgets.
 		dc.l	SA_Font,font_attr
+		dc.l	SA_Overscan,OSCAN_STANDARD
+gb_screen_tags:	dc.l	TAG_MORE,gb_screen_id
+
 gb_screen_id:	dc.l	SA_DisplayID,PAL_MONITOR_ID!LORES_KEY
 							;default = pal.
 		dc.l	SA_Draggable,TRUE
 		dc.l	SA_VideoControl,video_tags	;v39 only.
 		dc.l	SA_Interleaved,FALSE
-		dc.l	SA_Overscan,OSCAN_STANDARD
+		dc.l	TAG_END,0
+
+gb_screen_v37:	dc.l	SA_DisplayID,LORES_KEY		;default native PAL/NTSC monitor.
 		dc.l	TAG_END,0
 
 video_tags:	dc.l	VTAG_BORDERBLANK_SET,TRUE

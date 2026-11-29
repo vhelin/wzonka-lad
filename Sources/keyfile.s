@@ -29,7 +29,7 @@ key_file_encode:move.b	(a3)+,d1
 		clr.b	(a1)
 		rts
 
-key_file_name:	dc.b	"CREEP PUNK",0
+key_file_name:	dc.b	"YOU (2026)",0
 key_file_name_e:even
 
 		cnop	0,4

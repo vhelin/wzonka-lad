@@ -2513,7 +2513,7 @@ menu_window:	dc.w	0
 		dc.w	menu_y
 		dc.w	WBENCHSCREEN
 
-menu_title:	dc.b	"Wzonka-Lad Palette Editor 1.11 (68020) Written by Ville Helin 1997-99",0
+menu_title:	dc.b	"Wzonka-Lad Palette Editor 1.11 Written by Ville Helin 1997-99",0
 		even
 
 univ_gadget:	dc.l	0
@@ -3174,7 +3174,7 @@ back_pattern_map_attr:
 ;		the version string
 ;««««««««««««««««««««««««««««««««««««««««««««««»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»
 
-version_data:	dc.b	"$VER: Wzonka-Lad Palette Editor 1.11 (28.11.2026)",0
+version_data:	dc.b	"$VER: Wzonka-Lad Palette Editor 1.11 (29.11.2026)",0
 		even
 
 ;««««««««««««««««««««««««««««««««««««««««««««««»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»

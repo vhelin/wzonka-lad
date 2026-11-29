@@ -134,6 +134,8 @@
 @node "keyfil" "The keyfile"
 @toc "main"
 
+  The included keyfile is registered to "YOU (2026)".
+
   The keyfile must be kept in L: or PROGDIR: (the directory where Wzonka-Lad
   executable is) volumes.
 
@@ -291,13 +293,16 @@
   - reqtools.library version 38+
   - wzonka.font for the screen (zapot or topaz fonts will do it if wzonka font
     isn't found, but the view is optimized for wzonka font).
-  - OS3.0 (OS3.0 routines @{b}are@{ub} used!).
-  - AHI sound system installed, any version of this will do fine, but the newer
-    the better.
+  - AmigaOS 2.04 (V37) or later. On 2.04, gameplay uses the native OS Screen
+    on the default PAL or NTSC monitor. AGA, RTG and Windowed gameplay
+    require 3.0 or later.
+  - The standalone Palette Editor and the Obtain button require 3.0 or
+    later. Reset and loading existing palette files still work on 2.04.
 
 
                              Things good to have:
 
+  - A compatible AHI sound system for audio output.
   - Keyfile to hear the sounds.
   - A cd32 compatible joypad.
   - lowlevel.library for the cd32 joypad routines.

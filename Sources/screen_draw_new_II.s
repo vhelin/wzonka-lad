@@ -189,6 +189,8 @@ update_bg_palette_ready:
 		move.b	#%11100100,d0			;default palette position.
 
 update_bg_ok:	moveq.l	#4-1,d7
+		tst.b	legacy_v37
+		bne.w	update_v37_palette
 
 update_bg_clx:	move.l	d0,d1
 		and.b	#%11,d1				;colour (0-3).
@@ -237,6 +239,37 @@ move_spr_clrs:	move.l	(a2)+,d1
 		lea	gb_pal,a1			;the background palette.
 		jsr	LoadRGB32(a6)			;load in the new colours.
 no_upd_col:	rts					;exit the palette part.
+
+update_v37_palette:
+		lea	gb_pal_rgb4,a1
+update_v37_bg:
+		moveq.l	#3,d1
+		and.b	d0,d1
+		move.l	(a2,d1.l*4),d1
+		bsr.w	rgb24_to_rgb4
+		move.w	d1,(a1)+
+		lsr.b	#2,d0
+		dbra	d7,update_v37_bg
+
+		lea	4*4(a2),a2
+		moveq.l	#4-1,d7
+update_v37_sprites:
+		move.l	(a2)+,d1
+		bsr.w	rgb24_to_rgb4
+		move.w	d1,(a1)+
+		move.w	d1,(a1)+
+		move.w	d1,(a1)+
+		dbra	d7,update_v37_sprites
+
+		move.l	gb_screen_ptr,d0
+		beq.s	no_upd_col
+		move.l	d0,a0
+		lea	sc_ViewPort(a0),a0
+		lea	gb_pal_rgb4,a1
+		moveq.l	#16,d0
+		move.l	graphics_base,a6
+		jsr	_LVOLoadRGB4(a6)
+		rts
 
 ;««««««««««««««««««««««««««««««««««««««««««««««»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»
 ;		update window "palette"
@@ -915,8 +948,7 @@ spr_priority_aga:
 		beq.s	spr_priority_aga_line
 		move.l	bg_scroll_inactive,a2
 		add.w	2(a2),d4
-		add.w	#16,d4
-		addq.l	#1,a3
+		add.w	#16,d4				;frame layout adds a Y margin only.
 spr_priority_aga_line:
 		mulu.w	#320,d4
 		add.l	d4,a3

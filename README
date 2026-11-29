@@ -12,7 +12,6 @@ This is a Gameboy emulator written completely in 68020 asm.
 This used to be shareware, but it is now (after 11-Aug-2003)
 GPL 2 software.
 
-
 2. LEGAL STUFF
 
 Wzonka-Lad is GPL 2 software. Read the LICENSE file for
@@ -22,8 +21,10 @@ I take no responsibility for anything.
 
 2. CHANGELOG (RECENT)
 
-v1.13.00 (28-Nov-2026):
+v1.13.00 (29-Nov-2026):
 
+* The emulator (not the palette editor) now supports Amiga OS 2.04
+  (EXPERIMENTAL).
 * Overlapping sprites now follow DMG priority in all graphics modes:
   the leftmost sprite wins, with earlier OAM entries breaking ties.
   A winning sprite with the behind-background flag set is hidden by

@@ -447,6 +447,15 @@
                                 path again. AGA and Screen are unaffected.
                                 Use Save default to keep the setting.
 
+  - 60Hz always           ----> Run the game at 60 fps and show the newest
+                                finished frame on the vertical blank. A 50Hz
+                                screen shows five pictures for every six
+                                emulated frames. A 60Hz screen shows every
+                                frame. A faster mode sometimes holds a picture
+                                for a second blank. While this is on it
+                                overrides "OS screen speed limit". Use Save
+                                default to keep the setting.
+
   @{b}GameGenie patch code@{ub}
 
   - <The three boxes>     -->   Put three letters/digits into every three
@@ -1028,6 +1037,12 @@
 
   v1.13.00 (28-Nov-2026):
   
+    * Misc settings has a "60Hz always" checkbox. The game runs at 60 fps
+      and the newest finished frame is shown on the vertical blank. A 50Hz
+      screen shows five pictures for every six emulated frames. A 60Hz
+      screen shows every frame, and a faster mode sometimes holds a picture
+      for a second blank. While the option is on it overrides "OS screen
+      speed limit".
     * All graphics modes now use DMG sprite overlap order: the leftmost
       opaque sprite wins, with earlier OAM entries breaking ties. If that
       sprite is marked behind the background, background and window colour

@@ -92,7 +92,10 @@ screen_draw:	tst.b	old_render			;aga?
 		bsr.w	swap_lists_nor			;swap the sprite y lists.
 		bsr.w	update_bg_pal			;output the palette.
 		bsr.w	screen_draw_pl			;all h/w effects are done!
-
+		tst.b	hz60_shown
+		bne.s	screen_lists_kept
+		bsr.w	swap_lists_nor
+screen_lists_kept:
 		bsr.w	pull_z80
 
 no_screen_draw:	rts					;exit.
@@ -108,7 +111,10 @@ screen_draw_blank:
 		bsr.w	screen_empty
 		bsr.w	update_bg_pal
 		bsr.w	screen_draw_pl
+		tst.b	hz60_shown
+		beq.s	blank_keep_sprite_list
 		bsr.w	swap_lists_nor
+blank_keep_sprite_list:
 		bra.w	pull_z80
 
 screen_empty:	tst.b	old_render			;aga?
@@ -1429,7 +1435,14 @@ spr_col_shades:	dc.l	$0000ff00,$000000ff,$0000ffff,$00ffffff
 ;		output the created view
 ;««««««««««««««««««««««««««««««««««««««««««««««»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»
 
-screen_draw_pl:	cmp.b	#1,old_render			;render mode?
+screen_draw_pl:	tst.b	hz60_always
+		beq.s	screen_draw_present
+		bsr.l	hz60_pace
+		bne.s	screen_draw_present
+		clr.b	hz60_shown
+		rts
+screen_draw_present:	move.b	#1,hz60_shown
+		cmp.b	#1,old_render			;render mode?
 		beq.w	screen_screen			;screen!
 
 		bsr.b	read_pixels_and_scale
@@ -1803,6 +1816,12 @@ scale_pen_right:
 output_the_data:move.l	wzonka_ptr,a0
 		move.l	wd_RPort(a0),a0
 output_screen_pixels:
+		tst.b	hz60_always
+		beq.s	output_screen_limit
+		move.w	hz60_waits,d0
+		bsr.l	hz60_wait_n
+		bra.w	output_the_data_rest
+output_screen_limit:
 		bsr.w	sync_os_screen
 		bra.s	output_the_data_rest
 
@@ -1949,7 +1968,11 @@ use_these_values:
 		gfx_time_start
 		jsr	ScrollVPort(a6)
 		gfx_time_end gfx_prof_upload
-		bra.w	sync_os_screen
+		tst.b	hz60_always
+		beq.w	sync_os_screen
+		move.w	hz60_waits,d0
+		bsr.l	hz60_wait_n
+		rts
 
 ;««««««««««««««««««««««««««««««««««««««««««««««»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»
 ;		cybergraphics screen

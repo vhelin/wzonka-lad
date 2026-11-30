@@ -17,10 +17,14 @@ aga_screen_draw:move.l	a2,a6				;a6 = the fixed 16bit
 		move.l	aga_map_inactive,d6
 		cmp.l	aga_map_I,d6
 		beq.s	wait_I
-wait_II:	tst.b	visual_frame
+wait_II:	tst.b	hz60_always
+		bne.s	wait_done
+		tst.b	visual_frame
 		bne.s	wait_II
 		bra.s	wait_done
-wait_I:		tst.b	visual_frame
+wait_I:		tst.b	hz60_always
+		bne.s	wait_done
+		tst.b	visual_frame
 		beq.s	wait_I
 
 wait_done:
@@ -39,7 +43,6 @@ wait_done:
 		IFNE	GFX_PROFILE
 		clr.b	gfx_profile_aga_sample
 		ENDC
-		bsr.w	update_aga_pal
 		bsr.w	swap_aga_buffex			;swap the lists.
 
 		bsr.w	pull_z80
@@ -55,10 +58,14 @@ clear_aga_screen:
 		move.l	aga_map_inactive,d6
 		cmp.l	aga_map_I,d6
 		beq.s	wait_In
-wait_IIn:	tst.b	visual_frame
+wait_IIn:	tst.b	hz60_always
+		bne.s	wait_donen
+		tst.b	visual_frame
 		bne.s	wait_IIn
 		bra.s	wait_donen
-wait_In:	tst.b	visual_frame
+wait_In:	tst.b	hz60_always
+		bne.s	wait_donen
+		tst.b	visual_frame
 		beq.s	wait_In
 
 wait_donen:	clr.l	lcd_control			;sprites off -> clear.
@@ -73,7 +80,6 @@ wait_donen:	clr.l	lcd_control			;sprites off -> clear.
 clear_aga_full_sprites:
 		bsr.w	clear_aga_scanline_sprites
 clear_aga_present:
-		bsr.w	update_aga_pal			;update the palette.
 		bsr.w	swap_aga_buffex			;swap the lists.
 
 		bsr.w	pull_z80

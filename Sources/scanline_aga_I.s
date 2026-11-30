@@ -10,10 +10,14 @@ scanline_aga:	move.b	output_bit,d7
 		move.l	aga_map_inactive,d6
 		cmp.l	aga_map_I,d6
 		beq.s	wait_Ix
-wait_IIx:	tst.b	visual_frame
+wait_IIx:	tst.b	hz60_always
+		bne.s	wait_donex
+		tst.b	visual_frame
 		bne.s	wait_IIx
 		bra.s	wait_donex
-wait_Ix:	tst.b	visual_frame
+wait_Ix:	tst.b	hz60_always
+		bne.s	wait_donex
+		tst.b	visual_frame
 		beq.s	wait_Ix
 
 wait_donex:	cmp.l	#144,gb_scanlines		;drawing time?
@@ -73,7 +77,12 @@ scan_aga_swap:
 		blo.s	swap_aga_buffex
 		clr.l	gfx_profile_line
 		ENDC
-swap_aga_buffex:move.l	copper_inactive,d7
+swap_aga_buffex:	tst.b	hz60_always
+		beq.s	swap_aga_go
+		bsr.l	hz60_pace
+		bne.s	swap_aga_go
+		rts
+swap_aga_go:	move.l	copper_inactive,d7
 		cmp.l	copper_I,d7
 		beq.w	copper_I_in
 
@@ -85,7 +94,7 @@ copper_II_in:	bsr.w	update_aga_pal
 		move.l	aga_sprs_cxI,aga_sprs_inactive_x
 		move.l	#bg_scroll_y_I,bg_scroll_inactive
 		move.l	#aga_spr_Ia,aga_spr_inactive_pointer
-		rts
+		bra.w	swap_aga_shown
 
 copper_I_in:	bsr.w	update_aga_pal
 		move.l	copper_II,copper_inactive
@@ -95,7 +104,14 @@ copper_I_in:	bsr.w	update_aga_pal
 		move.l	aga_sprs_cxII,aga_sprs_inactive_x
 		move.l	#bg_scroll_y_II,bg_scroll_inactive
 		move.l	#aga_spr_Ib,aga_spr_inactive_pointer
-		rts
+		bra.w	swap_aga_shown
+swap_aga_shown:	tst.b	hz60_always
+		beq.s	swap_aga_shown_rts
+		move.l	d0,-(SP)
+		move.w	hz60_waits,d0
+		bsr.l	hz60_wait_n
+		move.l	(SP)+,d0
+swap_aga_shown_rts:	rts
 
 ;««««««««««««««««««««««««««««««««««««««««««««««»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»
 ;		update AGA h/w palette

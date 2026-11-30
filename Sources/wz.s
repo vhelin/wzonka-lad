@@ -33,6 +33,7 @@
 		include	"devices/serial.i"
 		include	"libraries/gadtools.i"
 		include	"exec/io.i"
+		include	"devices/timer.i"
 
 		include	"ahi/ahi_lib.i"
 		include	"ahi/ahi.i"
@@ -2774,7 +2775,8 @@ vbr_obtained:	move.l	vbr_pointer,a0			;from memory with love.
 ;		normal procedures before starting the game
 ;���������������������������������������������������������������������������������������
 
-no_aga_init:	bsr.w	gfx_cache_open
+no_aga_init:	bsr.l	hz60_measure
+		bsr.w	gfx_cache_open
 		move.l	aga_sprs_cxII,aga_sprs_inactive_x
 		move.l	aga_sprs_cII,aga_sprs_inactive	;this one is universally
 							;used.
@@ -5049,6 +5051,7 @@ misc_jmp_table:	dc.l	misc_forbid_permit
 		dc.l	misc_get_gg
 		dc.l	misc_window_readback
 		dc.l	misc_cache_graphics
+		dc.l	misc_hz60_always
 
 ;���������������������������������������������������������������������������������������
 ;		get a new patch code
@@ -5248,6 +5251,184 @@ misc_cache_graphics:
 		bsr.w	get_checkbox
 		move.b	d0,cache_graphics
 		bra.w	get_message
+
+misc_hz60_always:
+		move.l	misc_b_hz60,a0
+		bsr.w	get_checkbox
+		move.b	d0,hz60_always
+		bra.w	get_message
+
+; Emulated frames stay at 60Hz. Presents still land on the vertical blank,
+; so a 50Hz screen shows the newest finished frame instead of tearing.
+hz60_measure:
+		clr.b	hz60_shown
+		clr.w	hz60_acc
+		clr.b	hz60_paced
+		move.w	#50,hz60_display
+		tst.b	hz60_always
+		beq.w	hz60_measure_rts
+		moveq.l	#0,d6
+		moveq.l	#0,d7
+		clr.l	hz60_port
+		clr.l	hz60_io
+		clr.b	hz60_timer_open
+		tst.b	forbid_permit_status
+		bne.s	hz60_measure_open
+		move.l	exec_base,a6
+		jsr	Permit(a6)
+		moveq.l	#1,d7
+hz60_measure_open:
+		move.l	exec_base,a6
+		jsr	CreateMsgPort(a6)
+		move.l	d0,hz60_port
+		beq.w	hz60_measure_fallback
+		move.l	d0,a0
+		moveq.l	#IOTV_SIZE,d0
+		jsr	CreateIORequest(a6)
+		move.l	d0,hz60_io
+		beq.w	hz60_measure_free
+		move.l	d0,a1
+		lea	hz60_timer_name,a0
+		moveq.l	#UNIT_ECLOCK,d0
+		moveq.l	#0,d1
+		jsr	OpenDevice(a6)
+		tst.l	d0
+		bne.w	hz60_measure_free
+		move.b	#1,hz60_timer_open
+		move.l	graphics_base,a6
+		jsr	WaitTOF(a6)
+		bsr.w	hz60_read_clock
+		move.l	d0,d3
+		move.l	hz60_clock+4,d4
+		move.l	graphics_base,a6
+		jsr	WaitTOF(a6)
+		bsr.w	hz60_read_clock
+		move.l	hz60_clock+4,d5
+		move.l	graphics_base,a6
+		jsr	WaitTOF(a6)
+		bsr.w	hz60_read_clock
+		move.l	hz60_clock+4,d0
+		sub.l	d5,d0
+		sub.l	d4,d5
+		cmp.l	d0,d5
+		bls.s	hz60_measure_span
+		move.l	d0,d5
+hz60_measure_span:
+		tst.l	d5
+		beq.s	hz60_measure_close
+		move.l	d5,d0
+		lsr.l	#1,d0
+		add.l	d3,d0
+		moveq.l	#0,d1
+hz60_measure_div:
+		cmp.l	d5,d0
+		blo.s	hz60_measure_hz
+		sub.l	d5,d0
+		addq.w	#1,d1
+		cmp.w	#240,d1
+		blo.s	hz60_measure_div
+hz60_measure_hz:
+		cmp.w	#40,d1
+		blo.s	hz60_measure_close
+		cmp.w	#200,d1
+		bhi.s	hz60_measure_close
+		move.w	d1,hz60_display
+		moveq.l	#1,d6
+hz60_measure_close:
+		tst.b	hz60_timer_open
+		beq.s	hz60_measure_free
+		move.l	hz60_io,a1
+		move.l	exec_base,a6
+		jsr	CloseDevice(a6)
+		clr.b	hz60_timer_open
+hz60_measure_free:
+		move.l	exec_base,a6
+		tst.l	hz60_io
+		beq.s	hz60_measure_free_port
+		move.l	hz60_io,a0
+		clr.l	hz60_io
+		jsr	DeleteIORequest(a6)
+hz60_measure_free_port:
+		tst.l	hz60_port
+		beq.s	hz60_measure_fallback
+		move.l	hz60_port,a0
+		clr.l	hz60_port
+		jsr	DeleteMsgPort(a6)
+hz60_measure_fallback:
+		tst.w	d6
+		bne.s	hz60_measure_forbid
+		move.l	exec_base,a0
+		moveq.l	#0,d0
+		move.b	$212(a0),d0
+		cmp.w	#40,d0
+		blo.s	hz60_measure_forbid
+		cmp.w	#200,d0
+		bhi.s	hz60_measure_forbid
+		move.w	d0,hz60_display
+hz60_measure_forbid:
+		tst.l	d7
+		beq.s	hz60_measure_rts
+		move.l	exec_base,a6
+		jsr	Forbid(a6)
+hz60_measure_rts:
+		rts
+
+hz60_ReadEClock	equ	-60			;timer.device LVO.
+hz60_read_clock:
+		move.l	hz60_io,a0
+		move.l	IO_DEVICE(a0),a6
+		lea	hz60_clock,a0
+		jsr	hz60_ReadEClock(a6)
+		rts
+
+; How many display blanks this emulated frame should occupy.
+; Z set when the frame is not presented. Registers are kept.
+hz60_pace:
+		movem.l	d0-d1,-(SP)
+		tst.w	hz60_display
+		bne.s	hz60_pace_go
+		move.w	#50,hz60_display
+hz60_pace_go:
+		move.w	hz60_acc,d0
+		add.w	hz60_display,d0
+		moveq.l	#0,d1
+hz60_pace_loop:
+		cmp.w	#60,d0
+		blo.s	hz60_pace_store
+		sub.w	#60,d0
+		addq.w	#1,d1
+		bra.s	hz60_pace_loop
+hz60_pace_store:
+		move.w	d0,hz60_acc
+		move.w	d1,hz60_waits
+		move.b	#1,hz60_paced
+		tst.w	hz60_waits
+		movem.l	(SP)+,d0-d1
+		rts
+
+hz60_wait_n:
+		movem.l	d0-d7/a0-a6,-(SP)
+		move.w	d0,d2
+		beq.w	hz60_wait_pop
+		moveq.l	#0,d3
+		tst.b	forbid_permit_status
+		bne.s	hz60_wait_loop
+		move.l	exec_base,a6
+		jsr	Permit(a6)
+		moveq.l	#1,d3
+hz60_wait_loop:
+		move.l	graphics_base,a6
+		jsr	WaitTOF(a6)
+		subq.w	#1,d2
+		bne.s	hz60_wait_loop
+		tst.l	d3
+		beq.s	hz60_wait_pop
+		move.l	exec_base,a6
+		jsr	Forbid(a6)
+hz60_wait_pop:
+		movem.l	(SP)+,d0-d7/a0-a6
+		rts
+
 
 ;���������������������������������������������������������������������������������������
 ;		get prefs battery button value
@@ -6095,11 +6276,14 @@ save_window_readback_pref:
 		move.b	window_direct_readback,(a5)+
 		move.l	#$47465843,(a5)+		;"GFXC"
 		move.b	cache_graphics,(a5)+
+		move.l	#$485A3630,(a5)+		;"HZ60"
+		move.b	hz60_always,(a5)+
 		rts
 
 load_window_readback_pref:
 		clr.b	cache_graphics
 		clr.b	window_direct_readback
+		clr.b	hz60_always
 		cmp.l	#$57445242,(a2)+
 		bne.s	window_readback_pref_done
 		cmp.b	#1,(a2)+
@@ -6108,9 +6292,15 @@ load_window_readback_pref:
 load_cache_graphics_pref:
 		cmp.l	#$47465843,(a2)+
 		bne.s	window_readback_pref_done
+		cmp.b	#1,(a2)+
+		bne.s	load_hz60_pref
+		move.b	#1,cache_graphics
+load_hz60_pref:
+		cmp.l	#$485A3630,(a2)+
+		bne.s	window_readback_pref_done
 		cmp.b	#1,(a2)
 		bne.s	window_readback_pref_done
-		move.b	#1,cache_graphics
+		move.b	#1,hz60_always
 window_readback_pref_done:
 		rts
 
@@ -9506,6 +9696,7 @@ cartridge_loop:
 lcd_restart:	move.b	#1,lcd_start_line
 
 lcd_frame_start:
+		clr.b	hz60_paced
 		move.l	#h_values,h_values_indexed
 		move.l	a2,a6
 		add.l	#$ff00,a6
@@ -11942,6 +12133,15 @@ mbc3_clock_no_day_carry:
 mbc3_clock_done:
 no_mbc3_clock:	and.b	#%10,irq_status_flags		;clear oam and lyc flag.
 
+		tst.b	hz60_always
+		beq.s	hz60_frame_paced
+		tst.b	hz60_paced
+		bne.s	hz60_frame_paced
+		bsr.l	hz60_pace
+		move.w	hz60_waits,d0
+		bsr.l	hz60_wait_n
+hz60_frame_paced:
+
 		move.b	output_bit,d7
 		cmp.b	frame_update,d7
 		bne.s	no_empty
@@ -13668,6 +13868,7 @@ misc_b_3:	dc.l	0
 misc_b_6:	dc.l	0
 misc_b_readback:dc.l	0
 misc_b_cache:	dc.l	0
+misc_b_hz60:	dc.l	0
 misc_b_str_1:	dc.l	0
 misc_b_str_2:	dc.l	0
 misc_b_str_3:	dc.l	0
@@ -13726,7 +13927,16 @@ misc_gadgets:	dc.w	100,misc_g_y
 		dc.l	cache_graphics
 		dc.l	misc_b_cache
 
-		dc.w	260,58+misc_patch_y
+		dc.w	100,misc_g_y+13*5
+		dc.l	PLACETEXT_RIGHT
+		dc.l	misc_b_hz60_txt
+		dc.w	10
+		dc.w	5				;checkbox_kind!
+		dc.l	alter_tags_checkbox
+		dc.l	hz60_always
+		dc.l	misc_b_hz60
+
+		dc.w	260,71+misc_patch_y
 		dc.l	PLACETEXT_IN
 		dc.l	misc_b_3_txt
 		dc.w	2
@@ -13734,7 +13944,7 @@ misc_gadgets:	dc.w	100,misc_g_y
 		dc.w	50,14
 		dc.l	misc_b_3
 
-		dc.w	misc_strings_x,59+misc_patch_y
+		dc.w	misc_strings_x,72+misc_patch_y
 		dc.l	PLACETEXT_LEFT
 		dc.l	misc_b_str_1_txt
 		dc.w	3
@@ -13744,7 +13954,7 @@ misc_gadgets:	dc.w	100,misc_g_y
 		dc.l	misc_str_1
 		dc.l	misc_b_str_1
 
-		dc.w	misc_strings_x+misc_strings_dx+24,59+misc_patch_y
+		dc.w	misc_strings_x+misc_strings_dx+24,72+misc_patch_y
 		dc.l	PLACETEXT_LEFT
 		dc.l	misc_b_str_2_txt
 		dc.w	4
@@ -13754,7 +13964,7 @@ misc_gadgets:	dc.w	100,misc_g_y
 		dc.l	misc_str_2
 		dc.l	misc_b_str_2
 
-		dc.w	misc_strings_x+misc_strings_dx*2+24*2,59+misc_patch_y
+		dc.w	misc_strings_x+misc_strings_dx*2+24*2,72+misc_patch_y
 		dc.l	PLACETEXT_LEFT
 		dc.l	misc_b_str_3_txt
 		dc.w	5
@@ -13764,12 +13974,12 @@ misc_gadgets:	dc.w	100,misc_g_y
 		dc.l	misc_str_3
 		dc.l	misc_b_str_3
 
-		dc.w	55,78+misc_patch_y
+		dc.w	55,91+misc_patch_y
 		dc.l	PLACETEXT_LEFT
 		dc.l	sfx_empty
 		dc.w	7
 		dc.w	3				;listview_kind!
-		dc.w	270,50
+		dc.w	270,37
 		dc.l	misc_b_code_list_tags
 		dc.l	misc_b_code_list_selected
 		dc.l	misc_b_code_list
@@ -13806,6 +14016,8 @@ misc_b_readback_txt:dc.b	"Direct Window readback",0
 		even
 misc_b_cache_txt:dc.b	"Cache graphics",0
 		even
+misc_b_hz60_txt:dc.b	"60Hz always",0
+		even
 
 misc_b_str_1_txt:
 		dc.b	" ",0
@@ -13832,7 +14044,7 @@ misc_text_2:	dc.b	2
 		dc.b	0
 		dc.b	0
 		dc.w	122
-		dc.w	misc_patch_y+45
+		dc.w	misc_patch_y+58
 		dc.l	font_attr
 		dc.l	misc_txt_2
 		dc.l	0
@@ -15311,8 +15523,8 @@ gfx_bevel_list:	dc.w	20,10,334,65
 		dc.w	gfx_colours_x,114,gfx_colours_width,69
 		dc.w	0
 
-misc_bevel_list:dc.w	75,misc_g_y-6,255,72
-		dc.w	35,misc_patch_y+53,305,78
+misc_bevel_list:dc.w	75,misc_g_y-6,255,85
+		dc.w	35,misc_patch_y+66,305,65
 		dc.w	0
 
 bevel_box_tags:	dc.l	GT_VisualInfo,0
@@ -17256,6 +17468,21 @@ transfer_counter:
 misc_b_code_list_selected:
 		dc.b	0
 gg_code_status:	dc.b	0
+		even
+
+hz60_always:	dc.b	0
+hz60_shown:	dc.b	0
+hz60_paced:	dc.b	0
+hz60_timer_open:	dc.b	0
+hz60_display:	dc.w	50
+hz60_acc:	dc.w	0
+hz60_waits:	dc.w	0
+		dc.w	0
+hz60_port:	dc.l	0
+hz60_io:	dc.l	0
+hz60_clock:	dc.l	0
+		dc.l	0
+hz60_timer_name:	dc.b	"timer.device",0
 		even
 
 four_ram_banks_from_gbs:

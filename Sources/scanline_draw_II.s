@@ -71,7 +71,10 @@ scan_profile_end_done:
 
 		bsr.w	update_bg_pal			;yes. do palette.
 		bsr.w	screen_draw_pl			;yes. do screen.
+		tst.b	hz60_shown
+		beq.s	scan_keep_sprite_list
 		bsr.w	swap_lists_nor
+scan_keep_sprite_list:
 		IFNE	GFX_PROFILE
 		addq.l	#1,gfx_profile_line
 		cmp.l	#144,gfx_profile_line

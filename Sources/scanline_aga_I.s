@@ -86,7 +86,7 @@ swap_aga_go:	move.l	copper_inactive,d7
 		cmp.l	copper_I,d7
 		beq.w	copper_I_in
 
-copper_II_in:	bsr.w	update_aga_pal
+copper_II_in:	bsr.l	cgb_aga_palette
 		move.l	copper_I,copper_inactive
 		move.l	aga_map_I,aga_map_inactive
 		move.l	aga_ro_list_I,aga_ro_inactive
@@ -96,7 +96,7 @@ copper_II_in:	bsr.w	update_aga_pal
 		move.l	#aga_spr_Ia,aga_spr_inactive_pointer
 		bra.w	swap_aga_shown
 
-copper_I_in:	bsr.w	update_aga_pal
+copper_I_in:	bsr.l	cgb_aga_palette
 		move.l	copper_II,copper_inactive
 		move.l	aga_map_II,aga_map_inactive
 		move.l	aga_ro_list_II,aga_ro_inactive

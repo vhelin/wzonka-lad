@@ -71,7 +71,10 @@ spr_priority_filter_scan: MACRO
 spr_priority_skip_scan\@:
 		ENDM
 
-screen_draw:	tst.b	old_render			;aga?
+screen_draw:	tst.b	cgb_hardware
+		beq.s	screen_draw_dmg
+		bra.l	cgb_frame
+screen_draw_dmg:	tst.b	old_render			;aga?
 		beq.w	aga_screen_draw			;yes.
 
 		move.l	a2,a6				;a6 = the fixed 16bit
@@ -105,6 +108,10 @@ no_screen_draw:	rts					;exit.
 ;««««««««««««««««««««««««««««««««««««««««««««««»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»
 
 screen_draw_blank:
+		tst.b	cgb_hardware
+		beq.s	screen_blank_dmg
+		bra.l	cgb_blank
+screen_blank_dmg:
 		tst.b	old_render
 		beq.w	clear_aga_screen
 		bsr.w	push_z80
@@ -1597,6 +1604,13 @@ scale_the_image_next_line:
 		dbra	d5,compute_scaling_y
 		bra.w	data_scaling_exit
 
+copy_window_16: MACRO
+		move.l	(\1)+,(a1)+
+		move.l	(\1)+,(a1)+
+		move.l	(\1)+,(a1)+
+		move.l	(\1)+,(a1)+
+		ENDM
+
 reuse_scaled_row:move.l	a5,a3
 		move.w	d4,d6
 		move.w	d4,d1
@@ -1607,15 +1621,9 @@ reuse_scaled_row:move.l	a5,a3
 		lsr.w	#5,d6				;odd number of 16-byte blocks starts halfway.
 		bcc.s	reuse_scaled_row_half
 reuse_scaled_row_block:
-		move.l	(a3)+,(a1)+
-		move.l	(a3)+,(a1)+
-		move.l	(a3)+,(a1)+
-		move.l	(a3)+,(a1)+
+		copy_window_16 a3
 reuse_scaled_row_half:
-		move.l	(a3)+,(a1)+
-		move.l	(a3)+,(a1)+
-		move.l	(a3)+,(a1)+
-		move.l	(a3)+,(a1)+
+		copy_window_16 a3
 		dbra	d6,reuse_scaled_row_block
 reuse_scaled_row_tail:
 		subq.w	#1,d1

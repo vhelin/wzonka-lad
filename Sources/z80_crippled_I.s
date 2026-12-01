@@ -488,7 +488,12 @@ z80_optc_CB0F:	subq.l	#2,a5
 ;		10 - STOP (+ 00.B?)
 ;««««««««««««««««««««««««««««««««««««««««««««««»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»
 
-z80_optcode_10:	move.b	#1,z80_halt				;z80 halted!
+z80_optcode_10:	tst.b	cgb_hardware
+		beq.s	z80_stop_halt
+		btst.b	#0,$ff4d(a2)
+		beq.s	z80_stop_halt
+		bra.l	cgb_speed_switch
+z80_stop_halt:	move.b	#1,z80_halt				;z80 halted!
 		rts
 		cnop	0,128
 
@@ -6369,6 +6374,7 @@ z80_optcode_F0:	move.w	#$ff00,d7
 		move.b	(a0)+,d7
 		subq.l	#3,a5
 		LDH_READ_A
+		bsr.l	cgb_pal_read
 
 		fetch_next_i
 		cnop	0,128
@@ -6420,6 +6426,7 @@ z80_optcode_F2:	move.w	#$ff00,d7
 		subq.l	#2,a5
 		move.b	d1,d7
 		LDH_READ_A
+		bsr.l	cgb_pal_read
 
 		fetch_next_i
 		cnop	0,128
@@ -6604,6 +6611,7 @@ z80_optcode_FA:	move.w	(a0)+,d7
 		cnop	0,4
 
 read_d7_to_d3a:	CLOCK_READ_A d7
+		bsr.l	cgb_pal_read
 
 		fetch_next_i
 		cnop	0,128

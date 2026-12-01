@@ -24,7 +24,7 @@ gfx_prof_stages	=11
 
 gfx_time_start:	MACRO
 		IFNE	GFX_PROFILE
-		bsr.w	gfx_profile_start
+		bsr.l	gfx_profile_start
 		ENDC
 		ENDM
 
@@ -33,7 +33,7 @@ gfx_time_end:	MACRO
 		move.w	ccr,-(SP)
 		move.l	d1,-(SP)
 		moveq.l	#\1,d1
-		bsr.w	gfx_profile_end
+		bsr.l	gfx_profile_end
 		move.l	(SP)+,d1
 		move.w	(SP)+,ccr
 		ENDC

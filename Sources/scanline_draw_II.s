@@ -3,7 +3,10 @@
 ;		scanline drawer
 ;««««««««««««««««««««««««««««««««««««««««««««««»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»
 
-scanline_draw:	tst.b	old_render			;aga mode?
+scanline_draw:	tst.b	cgb_hardware
+		beq.s	scanline_draw_dmg
+		bra.l	cgb_scanline
+scanline_draw_dmg:	tst.b	old_render			;aga mode?
 		beq.w	scanline_aga			;yes.
 
 		move.b	output_bit,d7

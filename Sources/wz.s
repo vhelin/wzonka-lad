@@ -281,6 +281,9 @@ no_cyber_library:
 		bsr.w	allocate_list			;allocate memory.
 		tst.l	d0				;errors?
 		beq.w	quit				;yes! quit!
+		bsr.l	cgb_alloc
+		tst.l	d0
+		beq.w	quit
 
 ;���������������������������������������������������������������������������������������
 ;		get aga status
@@ -2528,6 +2531,8 @@ menu_rom_run_no_aga:
 		bsr.w	gfx_profile_open
 		ENDC
 
+		bsr.l	cgb_prepare_display
+
 		tst.b	forbid_permit_status
 		bne.s	no_forbid
 
@@ -2992,7 +2997,10 @@ dbuf_alloc_done:moveq.l	#0,d0				;no errors.
 quit_db:	moveq.l	#1,d0				;error!
 		rts
 
-dbuf_init:	tst.b	old_refresh			;mode 144/144?
+dbuf_init:	tst.b	cgb_hardware
+		beq.s	dbuf_init_dmg
+		bra.l	cgb_dbuf_init
+dbuf_init_dmg:	tst.b	old_refresh			;mode 144/144?
 		bne.s	normal_dbuf			;no.
 		move.l	#160/8*144,d0			;yes.
 		move.l	#160,d1
@@ -3455,6 +3463,8 @@ nintendo_logo_area_done:
 		move.l	cartridge,a0
 		cmp.b	#$80,$143(a0)
 		beq.s	support_cgb
+		cmp.b	#$c0,$143(a0)
+		beq.s	support_cgb
 		cmp.b	#$03,$146(a0)
 		beq.s	support_sgb
 support_dmg:	move.l	#"(GB)",(a2)+
@@ -3613,7 +3623,7 @@ gbs_load:	move.l	xpk_master_base,d0
 		bne.w	quit_xpk_lss			;no. it's something else.
 
 		move.l	xf_ULen(a0),d0
-		cmp.l	#$2000*16+$8000+1024,d0
+		cmp.l	#$2000*16+$8000+1024+$A000,d0
 		bhi.w	quit_lss_e			;too big a file!
 
 		move.l	d0,snapshot_size		;uncompressed length.
@@ -3639,7 +3649,7 @@ gbs_load:	move.l	xpk_master_base,d0
 		lea	xpk_unp_tags,a0
 		move.l	file_hd,4(a0)
 		move.l	snapshot_area,12(a0)
-		move.l	#$2000*16+$8000+1024+XPK_MARGIN,20(a0)
+		move.l	#$2000*16+$8000+1024+$A000+XPK_MARGIN,20(a0)
 							;output area length.
 		jsr	XpkUnpack(a6)
 		tst.l	d0
@@ -3701,7 +3711,7 @@ no_xpk_lss:	move.l	dos_base,a6
 		move.l	d0,d1
 		move.l	snapshot_area,d2
 		move.l	snapshot_size,d3
-		cmp.l	#$2000*16+$8000+1024,d3
+		cmp.l	#$2000*16+$8000+1024+$A000,d3
 		bhi.w	ssload_error
 		jsr	Read(a6)
 		move.l	d0,snapshot_size
@@ -3839,6 +3849,7 @@ mem_rest_II:	move.l	(a0)+,(a1)+
 		bne.s	mem_rest_II
 
 no_banks_rest:	move.b	(a0)+,i_flag			;interrupt flag.
+		bsr.l	cgb_snapshot_load
 		clr.b	new_load			;snapshot loading invalidates
 							;the new_load flag.
 		lea	status_gbs_loaded_txt,a5
@@ -4005,6 +4016,7 @@ mem_copy_II:	move.l	(a1)+,(a0)+
 no_banks_save:	clr.l	(a0)+				;no banks saved.
 
 copy_done:	move.b	i_flag,(a0)+			;save interrupt flag.
+		bsr.l	cgb_snapshot_save
 
         	sub.l	snapshot_area,a0
 		move.l	a0,snapshot_size		;save the size.
@@ -4529,6 +4541,7 @@ close_and_free_screen:
 		bsr.w	free_vectors			;free the allocated memory.
 		rts
 close_and_free_window:
+		bsr.l	cgb_release_winpens
 		lea	list_window,a5
 		bsr.w	free_vectors			;free the allocated memory.
 
@@ -4598,7 +4611,8 @@ allocate_gfx_driver_memory_exit:
 		moveq.l	#0,d0
 		rts
 
-allocate_screen:bsr.w	center_screen
+allocate_screen:	bsr.l	cgb_screen_geometry
+		bsr.w	center_screen
 		move.l	intuition_base,a6
 		sub.l	a0,a0
 		lea	gb_taglist,a1
@@ -9657,6 +9671,7 @@ dmg_boot_wram:	move.l	d1,d4
 		jsr	CacheClearU(a6)			;any help?
 
 		bsr.w	z80_start			;do the inits.
+		bsr.l	cgb_boot
 		IFEQ	GAMEBOY_USERS
 		bsr.w	dmg_boot_lcd_tail
 		ENDIF
@@ -10088,6 +10103,7 @@ no_timer_update_3:
 no_lcd_irq_emulation_3:
 		ENDIF
 
+		bsr.l	cgb_hblank_dma
 		move.b	$0f(a6),d7
 		and.b	$ff(a6),d7			;IE & IF.
 		addq.l	#1,h_values_indexed
@@ -10240,7 +10256,12 @@ lcd_blank_vblank_done:
 ; Keep the image blank through VBlank too: x/153 can draw as late as LY=153.
 lcd_blank_frame_end:
 		cmp.b	#2,lcd_blank_phase
+		beq.s	lcd_blank_frame_release
+		tst.b	cgb_hardware
+		beq.s	lcd_blank_frame_done
+		cmp.b	#1,lcd_blank_phase
 		bne.s	lcd_blank_frame_done
+lcd_blank_frame_release:
 		clr.b	lcd_blank_phase
 		clr.b	lcd_blank_presented
 lcd_blank_frame_done:
@@ -10743,6 +10764,7 @@ sound_cpu_lcd_first:
 sound_cpu_begin_slice:
 		cmp.b	#1,z80_halt
 		beq.w	sound_cpu_done
+		bsr.l	cgb_budget
 		add.l	z80_slice_debt,d6	;an instruction can finish past a slice boundary.
 		ble.w	sound_cpu_debt
 		move.l	d6,sound_slice_tail
@@ -10846,6 +10868,7 @@ sound_div_remaining:
 		move.l	d7,sound_div_budget
 		sub.l	d7,d6
 		lsl.l	#2,d6
+		bsr.l	cgb_dot_cycles
 		IFEQ	Z80_MODE
 		add.l	d6,sound_wave_time
 		bpl.s	sound_div_wave_done
@@ -10855,6 +10878,7 @@ sound_div_wave_done:
 		IFLE	Z80_MODE
 		move.w	sound_div_counter,d7
 		ENDIF
+		bsr.l	cgb_cpu_cycles
 		add.w	d6,sound_div_counter
 		move.b	sound_div_counter,$ff04(a2)
 		IFLE	Z80_MODE
@@ -10864,11 +10888,7 @@ sound_div_wave_done:
 sound_div_apu_edge:
 		ENDIF
 		IFEQ	Z80_MODE
-		btst	#12,d7
-		beq.s	sound_div_sync_pop
-		btst.b	#4,sound_div_counter
-		bne.s	sound_div_sync_pop
-		bsr.s	sound_frame_edge
+		bsr.l	cgb_frame_edge
 sound_div_sync_pop:
 		ENDIF
 		movem.l	(SP)+,d6-d7/a6
@@ -12203,6 +12223,10 @@ no_timer_update:rts
 ;���������������������������������������������������������������������������������������
 
 vbr_interrupt:	movem.l	d0-d7/a0-a6,-(SP)
+		tst.b	cgb_hardware
+		beq.s	load_copper_in
+		bsr.l	cgb_vbr_planes
+		bra.w	vbr_done
 
 load_copper_in:	move.l	copper_inactive,d0
 		tst.b	old_refresh			;144/144?
@@ -12328,7 +12352,7 @@ load_hw_window:	move.l	(a6)+,a2
 		addq.l	#8,a0
 		dbra	d0,load_hw_window		;next sprite.
 
-		movem.l	(SP)+,d0-d7/a0-a6
+vbr_done:	movem.l	(SP)+,d0-d7/a0-a6
 		jmp	([old_vbr])			;jump to the system routine.
 
 ;		move.w	#$60,intreq+$dff000
@@ -15481,7 +15505,7 @@ version_data:	dc.b	"$VER: Wzonka-Lad 1.13.00"
 		ELSE
 		dc.b	"e"
 		ENDIF
-		dc.b	" (29.11.2026)",0
+		dc.b	" (01.12.2026)",0
 		even
 
 ;���������������������������������������������������������������������������������������
@@ -16884,16 +16908,16 @@ ffxx_jmp_table:	dc.l	do_joystick
 		dc.l	gb_mem_wr
 		dc.l	gb_mem_wr
 		dc.l	no_write
+		dc.l	cgb_key1_write
 		dc.l	no_write
-		dc.l	no_write
-		dc.l	no_write				;$4f.
+		dc.l	cgb_vbk_write				;$4f.
 
 		dc.l	no_write
-		dc.l	no_write
-		dc.l	no_write
-		dc.l	no_write
-		dc.l	no_write
-		dc.l	no_write
+		dc.l	cgb_io_store
+		dc.l	cgb_io_store
+		dc.l	cgb_io_store
+		dc.l	cgb_io_store
+		dc.l	cgb_hdma_write
 		dc.l	no_write
 		dc.l	no_write
 		dc.l	no_write
@@ -16913,21 +16937,21 @@ ffxx_jmp_table:	dc.l	do_joystick
 		dc.l	no_write
 		dc.l	no_write
 		dc.l	no_write
-		dc.l	no_write
-		dc.l	no_write
-		dc.l	no_write
-		dc.l	no_write
-		dc.l	no_write
+		dc.l	cgb_bgpi_write
+		dc.l	cgb_bgpd_write
+		dc.l	cgb_obpi_write
+		dc.l	cgb_obpd_write
+		dc.l	cgb_opri_write
 		dc.l	no_write
 		dc.l	no_write
 		dc.l	no_write				;$6f.
 
+		dc.l	cgb_svbk_write
 		dc.l	no_write
-		dc.l	no_write
-		dc.l	no_write
-		dc.l	no_write
-		dc.l	no_write
-		dc.l	no_write
+		dc.l	cgb_io_store
+		dc.l	cgb_io_store
+		dc.l	cgb_io_store
+		dc.l	cgb_ff75_write
 		dc.l	no_write
 		dc.l	no_write
 		dc.l	no_write
@@ -17114,7 +17138,7 @@ list_default_structure:
 		dc.l	memory_banks,131072+XPK_MARGIN+$2000,MEMF_PUBLIC
 		dc.l	x_flip_table,$10000*2,MEMF_PUBLIC
 		dc.l	spr_col_table,64*256*4,MEMF_PUBLIC
-		dc.l	snapshot_area,$2000*16+$8000+1024+XPK_MARGIN,MEMF_PUBLIC
+		dc.l	snapshot_area,$2000*16+$8000+1024+$A000+XPK_MARGIN,MEMF_PUBLIC
 		dc.l	gb_mem_jumps,$10000*4,MEMF_PUBLIC
 
 		dc.l	name_ptr,256,MEMF_PUBLIC!MEMF_CLEAR
@@ -17631,5 +17655,7 @@ z80_halt_bug:	dc.b	0
 gfx_game_still_map:
 		incbin	"data/gfx_game_still_map.bn"
 		even
+
+		include	"cgb.s"
 
 		END

@@ -143,7 +143,7 @@
   preferred AHI output devices and settings. Without the keyfile the
   window cannot be accessed and the sounds are not emulated.
 
-  You'll also get a chance to use CD�� and SEGA pads, more than
+  You'll also get a chance to use CD32 and SEGA pads, more than
   three XPK libraries, GBS loading and saving and GameGenie (tm)
   patch codes when you register!
 
@@ -731,7 +731,7 @@
     memory accesses is divided by ~seven).
   - GB-Z80 instruction timings 100% supported.
 
-  - Uses optionally Sega ControlPad Library, Copyright �1995 by Joseph
+  - Uses optionally Sega ControlPad Library, Copyright (C) 1995 by Joseph
     Carlson and Randall Richards <xrichard@csu.fullerton.edu>.
 
 @endnode
@@ -761,7 +761,7 @@
   technology at the Helsinki University of Technology.
 
   Stuff used for developement: A1200/030/50MHz (+FPU) + 16MB'S OF FAST
-                               + 400MB HD + CD�� JOYPAD + "DRACULA X" -
+                               + 400MB HD + CD32 JOYPAD + "DRACULA X" -
                                AUDIO CD ;) + LOADS OF ANIME TAPES + WINUAE.
 
   NOTE! UNCOUNTED ANIME TAPES WERE WATCHED DURING THE TIME WHICH SHOULD HAVE
@@ -1034,6 +1034,25 @@
 
 @node "history" "History"
 @toc "main"
+
+  Unreleased:
+
+    * Game Boy Color cartridges start at the mapped ROM entry point without
+      clearing loaded battery saves. Corrected VRAM DMA timing so games such
+      as Shantae do not get stuck on a blank screen during startup.
+    * Game Boy Color AGA Full GFX updates only changed colours on a scanline
+      and applies sprite colours first.
+    * Game Boy Color Windowed mode skips colour reduction on Workbench
+      screens with 128 or more colours. It reuses unchanged pens and keeps
+      old pens reserved until the new pixels have been uploaded, reducing
+      palette flicker. Scaled windows reuse horizontal pixel lookups.
+    * All Game Boy Color display modes draw background and window tiles
+      in packed groups and skip priority checks where there are no sprites.
+      Native OS Screen and AGA GFX also use packed bitplane conversion.
+      Palette reduction is faster on 32- and 64-colour Workbench screens
+      and five-plane OS Screens; colour selection is unchanged.
+    * Game Boy Color AGA output disables Extra Half-Brite so sprites use
+      their own colours instead of dimmed background colours.
 
   v1.13.00 (28-Nov-2026):
   

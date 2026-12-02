@@ -21,70 +21,17 @@ I take no responsibility for anything.
 
 2. CHANGELOG (RECENT)
 
-v1.20.00 (02-Dec-2026):
+v1.21.00 (03-Dec-2026):
 
-* Added experimental support for Gameboy Color ROMs ("CGB support"
-  checkbox under Misc preferences).
-* Misc settings has a "60Hz always" checkbox. The game runs at 60 fps
-  and the newest finished frame is shown on the vertical blank. A 50Hz
-  screen shows five pictures for every six emulated frames. A 60Hz
-  screen shows every frame, and a faster mode sometimes holds a picture
-  for a second blank. While the option is on it overrides "OS screen
-  speed limit".
-* The emulator (not the palette editor) now supports Amiga OS 2.04
-  (EXPERIMENTAL).
-* Overlapping sprites now follow DMG priority in all graphics modes:
-  the leftmost sprite wins, with earlier OAM entries breaking ties.
-  A winning sprite with the behind-background flag set is hidden by
-  nonzero background or window pixels, but still blocks other sprites.
-* The Palette Editor can reset background and sprite colours independently
-  to their built-in defaults.
-* The Palette Editor now replies to GadTools events correctly and ignores
-  mouse moves that did not come from a colour slider.
-* Copying a colour onto an identical RGB value no longer reallocates a
-  Workbench pen or redraws the Palette Editor previews.
-* Visual settings can restore the emulator's built-in background and
-  sprite colours with the Reset button in the Colours box.
-* The Visual settings colour preview now decodes its artwork without Chip
-  RAM and uses the appropriate drawing path for native or RTG Workbench
-  screens. True-colour RTG previews show the palette's RGB values directly.
-* FULL and FAST skip the timer IRQ deadline calculation when TIMA
-  cannot reload in the current CPU slice, preserving exact timing.
-* FAST and WARP now mirror interrupt stack writes into Echo RAM and
-  handle pushes that cross a memory boundary. LDH reads of STAT sample
-  the LCD mode at the read cycle. WARP also requests STAT on a new
-  LY=LYC match when the LCD is turned on, without periodic STAT updates.
-* OAM DMA copies all 160 bytes unchanged, including the low four bits of
-  each sprite attribute byte. $FF46 remembers the last byte written.
-* Pending IRQs raised by guest I/O writes are checked before fetching
-  the next instruction, including HALT.
-* FAST and WARP now use 114 M-cycles per normal scanline, a cycle-based
-  divider, and five M-cycles for interrupt entry. FAST TIMA uses divider
-  edges and preserves writes and post-overflow ticks. WARP still omits
-  periodic TIMA updates.
-* MBC5 RAM header codes $04 and $05 now support all 128 KiB and 64 KiB,
-  respectively, including battery saves and snapshots. Last Crown Warriors
-  uses the 128 KiB layout.
-* VBlank, serial completion, FAST timer overflow, and WARP LYC writes
-  now latch their interrupt requests even if IE masks them. WARP also
-  dispatches pending STAT and timer interrupts to the correct vectors.
-* Joypad register P1 ($FF00) now reads bits 7-6 as ones after writes and
-  snapshot loads.
-* FAST and WARP now wrap taken relative jumps below $0000 into high RAM
-  without adding a check to ordinary opcode fetches. Quartet uses this.
-* FULL and FAST no longer suppress HBlank STAT after the LYC interrupt
-  source is disabled or LY stops matching LYC.
-* FULL and FAST now compare LY with LYC throughout VBlank. This restores
-  the line-150 STAT interrupt used by the Chantey demo.
-* With the LCD off, LY and the STAT mode stay at zero and the inactive
-  modes no longer request STAT interrupts. Turning the LCD back on
-  restarts the scanline counter and checks LYC against line zero without
-  raising a new STAT interrupt if the previous match is still true.
-* Pending VBlank and STAT interrupts are now serviced even after the LCD
-  is turned off, so they no longer block lower-priority interrupts.
-* DMG serial control ($FF02) now reads bits 1-6 as ones, as on hardware.
-  This lets FULL pass Rhythm Land's serial register check.
-* Fixed MBC5 ROM bank layout: games start in bank 1 and can explicitly
-  select bank 0 at $4000. This fixes Rhythm Land's blank screen.
-* Fixed upper ROM bank selection in the $4000-$7FFF window for 1 and 2 MiB
-  MBC1 cartridges, allowing Sam Mallard to boot.
+* CGB OS Screen and CyberGraphX reuse the pen mapping and RGB palette
+  when the game palette is unchanged. DMG CyberGraphX screens decode
+  the emulator's planar bitmap directly before uploading the frame.
+* Cache Graphics speeds up CGB output with a Fast RAM lookup table:
+  128 KiB for AGA and native OS Screen, 32 KiB for CyberGraphX Screen,
+  or 64 KiB for Window (including 2x scaling). The renderer falls back
+  to its original conversion if there is not enough Fast RAM.
+* CGB native OS Screen starts on an aligned byte in both refresh modes.
+  The cached native Screen and AGA converters write aligned words to
+  Chip RAM instead of individual bytes. DMG scrolling is unchanged.
+* Non-AGA DMG sprites merge each affected bitmap word in a register,
+  halving bitmap reads and writes for compositing in Full and x/153.

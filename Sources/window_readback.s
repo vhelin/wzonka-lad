@@ -115,9 +115,11 @@ window_expand_group:	MACRO
 		addq.w	#1,d6
 		ENDM
 
-; d0/d1 = x/y capture origin, a2 = 160x144 destination. All registers scratch.
 window_planar_to_pens:
-		bsr.w	window_capture_setup
+		move.l	wzonka_map_attr,a5
+; d0/d1 = x/y origin, a2 = 160x144 destination, a5 = four-plane source.
+planar_to_pens:
+		bsr.w	planar_capture_setup
 		lea	window_readback_table,a5
 		tst.w	d7
 		bne.s	window_read_shifted
@@ -144,8 +146,9 @@ window_read_shifted_group:
 		rts
 
 window_capture_setup:
-		move.l	a2,a4
 		move.l	wzonka_map_attr,a5
+planar_capture_setup:
+		move.l	a2,a4
 		moveq.l	#0,d4
 		move.w	bm_BytesPerRow(a5),d4
 		move.l	bm_Planes(a5),a0

@@ -1,5 +1,4 @@
-; Cache allocation lives for one play session. AGA needs only the cache
-; for its active renderer.
+; Cache allocation lives for one play session and follows the active renderer.
 aga_sprite_cache_size = 160+2*144
 aga_sprite_shadow_size = 2*144*112
 aga_bg_cache_buffer = 19*5*64
@@ -10,6 +9,8 @@ gfx_cache_open:
 		clr.b	aga_cache_unavailable
 		tst.b	cache_graphics
 		beq.s	gfx_cache_open_done
+		tst.b	cgb_hardware
+		bne.s	gfx_cache_open_cgb
 		tst.b	old_render
 		bne.s	gfx_cache_open_done
 		lea	aga_sprite_cache,a0
@@ -28,6 +29,21 @@ gfx_cache_open_frame:
 		beq.s	gfx_cache_open_done
 		lea	aga_layer_cache,a0
 		move.l	#2*aga_layer_slot,d0
+		bra.s	gfx_cache_alloc
+gfx_cache_open_cgb:
+		lea	cgb_pair_lut,a0
+		move.l	#64*256*8,d0
+		tst.b	old_render
+		beq.s	gfx_cache_alloc
+		move.l	#64*256*4,d0
+		cmp.b	#2,old_render
+		beq.s	gfx_cache_alloc
+		tst.l	output_cyber_status
+		bne.s	gfx_cache_cgb_rtg
+		move.l	#64*256*8,d0
+		bra.s	gfx_cache_alloc
+gfx_cache_cgb_rtg:
+		move.l	#64*256*2,d0
 gfx_cache_alloc:
 		move.l	a0,-(sp)
 		move.l	#MEMF_FAST!MEMF_CLEAR,d1
@@ -41,6 +57,10 @@ gfx_cache_open_done:
 		rts
 
 gfx_cache_close:
+		move.l	cgb_pair_lut,d0
+		bsr.s	gfx_cache_free
+		clr.l	cgb_pair_lut
+		clr.b	cgb_pair_format
 		move.l	aga_sprite_cache,d0
 		bsr.s	gfx_cache_free
 		clr.l	aga_sprite_cache

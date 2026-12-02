@@ -406,11 +406,7 @@ spr_x_back:	spr_priority_filter_scan next_spr
 		ror.w	#8,d6
 		rol.w	d1,d6				;shift mask.
 
-		and.w	d6,(a4)
-		or.w	d3,(a4)
-		add.l	#160/8*144,a4
-		and.w	d6,(a4)
-		or.w	d7,(a4)
+		spr_merge_planes d6,d3,d7,d4,a4,160/8*144
 
 		swap	d5				;mask down.
 		swap	d6				;adder down.
@@ -418,11 +414,7 @@ spr_x_back:	spr_priority_filter_scan next_spr
 		ror.w	#8,d6
 		rol.w	d1,d5				;shift mask.
 		rol.w	d1,d6				;shift adder.
-		and.w	d5,(a5)
-		or.w	d6,(a5)
-		add.l	#160/8*144,a5
-		and.w	d5,(a5)
-		or.w	d6,(a5)
+		spr_merge_planes d5,d6,d6,d4,a5,160/8*144
 
 next_spr:	dbra	d0,sspr_c8xq			;next sprite.
 exit_spr:	rts
@@ -445,22 +437,14 @@ spr_less_8:	move.w	d7,d3
 		subq.b	#1,d2
 		or.b	d2,d6
 
-		and.w	d6,(a4)
-		or.w	d3,(a4)
-		add.l	#160/8*144,a4
-		and.w	d6,(a4)
-		or.w	d7,(a4)
+		spr_merge_planes d6,d3,d7,d4,a4,160/8*144
 
 		swap	d5				;mask down.
 		swap	d6				;adder down.
 		lsl.w	d1,d5				;shift mask.
 		lsl.w	d1,d6				;shift adder.
 		or.b	d2,d5
-		and.w	d5,(a5)
-		or.w	d6,(a5)
-		add.l	#160/8*144,a5
-		and.w	d5,(a5)
-		or.w	d6,(a5)
+		spr_merge_planes d5,d6,d6,d4,a5,160/8*144
 
 		dbra	d0,sspr_c8xq			;next sprite.
 		rts
@@ -483,22 +467,14 @@ spr_over_152:	add.l	#(160/8)-2,a4
 		move.w	d6,d1
 		asr.l	d2,d1
 
-		and.w	d1,(a4)
-		or.w	d3,(a4)
-		add.l	#160/8*144,a4
-		and.w	d1,(a4)
-		or.w	d7,(a4)
+		spr_merge_planes d1,d3,d7,d4,a4,160/8*144
 
 		move.w	#$ffff,d5
 		swap	d5				;mask down.
 		swap	d6				;adder down.
 		asr.l	d2,d5				;shift mask.
 		lsr.w	d2,d6				;shift adder.
-		and.w	d5,(a5)
-		or.w	d6,(a5)
-		add.l	#160/8*144,a5
-		and.w	d5,(a5)
-		or.w	d6,(a5)
+		spr_merge_planes d5,d6,d6,d4,a5,160/8*144
 
 		dbra	d0,sspr_c8xq			;next sprite.
 		rts

@@ -1257,7 +1257,6 @@ cgb_cyber_go:
 		bsr.l	cgb_pack_index
 		move.l	gb_screen_ptr,a0
 		lea	sc_RastPort(a0),a0
-		move.l	game_array,a2
 		move.l	#159,d2
 		move.l	#143,d3
 		bsr.l	output_screen_pixels
@@ -1328,6 +1327,7 @@ cgb_win_published:
 		rts
 
 cgb_identity_pens:
+		clr.b	cgb_os_pens_valid
 		lea	cgb_pen,a0
 		moveq.l	#0,d0
 cgb_id_pen:
@@ -1354,7 +1354,10 @@ cgb_aga_wait_rts:
 		rts
 
 cgb_expand_os:
+		bsr.l	cgb_prepare_planar_pairs
+		bne.s	cgb_os_bitmap
 		bsr.l	cgb_build_plane_lut
+cgb_os_bitmap:
 		move.l	gb_bmap_I,a0
 		move.l	bm_Planes(a0),d0
 		cmp.l	bitmap_bg,d0
@@ -1375,14 +1378,11 @@ cgb_os_depth_ok:
 		move.b	#6,cgb_draw_depth
 cgb_os_depth_cap:
 		moveq.l	#0,d1
-		moveq.l	#0,d2
 		tst.b	old_refresh
 		beq.s	cgb_os_origin
 		moveq.l	#16,d1
-		moveq.l	#1,d2
 cgb_os_origin:
 		move.w	d1,cgb_yoff
-		move.w	d2,cgb_xoff
 		moveq.l	#0,d7
 cgb_os_line:
 		bsr.l	cgb_line_ptr
@@ -1391,21 +1391,25 @@ cgb_os_line:
 		add.w	d7,d0
 		mulu.w	cgb_stride,d0
 		add.l	d0,a0
-		move.w	cgb_xoff,d0
-		add.w	d0,a0
+		tst.l	cgb_pair_lut
+		beq.s	cgb_os_single_pixels
+		bsr.l	cgb_plot_os_pairs
+		bra.s	cgb_os_next_line
+cgb_os_single_pixels:
 		bsr.l	cgb_plot_planes
+cgb_os_next_line:
 		addq.w	#1,d7
 		cmp.w	#144,d7
 		blo.w	cgb_os_line
 		rts
 
 cgb_expand_aga:
+		bsr.l	cgb_prepare_planar_pairs
+		bne.s	cgb_aga_geometry
 		bsr.l	cgb_build_plane_lut
-		move.w	#40,cgb_stride
+cgb_aga_geometry:
 		move.l	#40,cgb_plane_bytes
 		move.b	#6,cgb_draw_depth
-		clr.w	cgb_yoff
-		clr.w	cgb_xoff
 		moveq.l	#0,d7
 cgb_aga_line:
 		bsr.l	cgb_line_ptr
@@ -1430,10 +1434,125 @@ cgb_aga_clear_unused:
 		move.l	d1,(a1)+
 		dbra	d0,cgb_aga_clear_unused
 		add.l	#64/8,a0			;left edge. DMG keeps two extra bytes for scroll.
+		tst.l	cgb_pair_lut
+		beq.s	cgb_aga_single_pixels
+		bsr.l	cgb_plot_aga_pairs
+		bra.s	cgb_aga_next_line
+cgb_aga_single_pixels:
 		bsr.l	cgb_plot_planes
+cgb_aga_next_line:
 		addq.w	#1,d7
 		cmp.w	#144,d7
 		blo.w	cgb_aga_line
+		rts
+
+; Cache the actual pen map, not the RGBs that produced it.
+; a0 = map, d0.b = format (1 planar, 2 indexed, 3 doubled).
+; Returns a2 = LUT address, Z set if no cache is allocated.
+cgb_prepare_planar_pairs:
+		lea	cgb_pen,a0
+		moveq.l	#1,d0
+cgb_prepare_pairs:
+		tst.l	cgb_pair_lut
+		beq.s	cgb_pair_return
+		cmp.b	cgb_pair_format,d0
+		bne.s	cgb_pair_rebuild
+		move.l	a0,a1
+		lea	cgb_pair_pens,a2
+		moveq.l	#64/4-1,d1
+cgb_pair_check:
+		cmpm.l	(a1)+,(a2)+
+		bne.s	cgb_pair_rebuild
+		dbra	d1,cgb_pair_check
+cgb_pair_return:
+		move.l	cgb_pair_lut,d0
+		move.l	d0,a2
+		rts
+cgb_pair_rebuild:
+		move.b	d0,cgb_pair_format
+		move.l	a0,a1
+		lea	cgb_pair_pens,a2
+		moveq.l	#64/4-1,d1
+cgb_pair_save:
+		move.l	(a1)+,(a2)+
+		dbra	d1,cgb_pair_save
+		cmp.b	#1,d0
+		bne.w	cgb_init_chunky_pairs
+		bsr.s	cgb_init_planar_pairs
+		bra.s	cgb_pair_return
+
+; Only the first 64 entries in each bank are reachable (indices are 0-63).
+cgb_init_planar_pairs:
+		bsr.l	cgb_build_plane_lut
+		move.l	cgb_pair_lut,a0
+		moveq.l	#64-1,d7
+cgb_aga_pair_bank:
+		move.l	(a2)+,d2
+		move.l	(a2)+,d3
+		move.l	a4,a1
+		moveq.l	#64-1,d6
+cgb_aga_pair_entry:
+		move.l	d2,d0
+		or.l	(a1)+,d0
+		move.l	d0,(a0)+
+		move.l	d3,d0
+		or.l	(a1)+,d0
+		move.l	d0,(a0)+
+		dbra	d6,cgb_aga_pair_entry
+		lea	192*8(a0),a0
+		dbra	d7,cgb_aga_pair_bank
+		rts
+
+cgb_pack_pair_lanes: MACRO
+		lsl.l	#2,d2
+		lsl.l	#2,d3
+		move.w	(a3)+,d1
+		or.l	(a2,d1.w*8),d2
+		or.l	4(a2,d1.w*8),d3
+		ENDM
+
+cgb_pack_pair_byte: MACRO
+		move.w	(a3)+,d1
+		move.l	(a2,d1.w*8),d2
+		move.l	4(a2,d1.w*8),d3
+		cgb_pack_pair_lanes
+		cgb_pack_pair_lanes
+		cgb_pack_pair_lanes
+		ENDM
+
+; Combine the plane bytes from two eight-pixel groups before writing Chip RAM.
+cgb_pack_pair_word: MACRO
+		cgb_pack_pair_byte
+		move.l	d2,d4
+		move.l	d3,d5
+		cgb_pack_pair_byte
+		ENDM
+
+cgb_store_pair_word: MACRO
+		bfextu	\1{\3:16},d0
+		bfextu	\2{\3:8},d1
+		move.b	d1,d0
+		move.w	d0,\4
+		ENDM
+
+cgb_store_pair_last_word: MACRO
+		lsl.w	#8,\1
+		move.b	\2,\1
+		move.w	\1,\3
+		ENDM
+
+; a0 = plane 0, a2 = pair LUT, a3 = aligned row of 8-bit indices.
+cgb_plot_aga_pairs:
+		moveq.l	#10-1,d6
+cgb_aga_plot_word:
+		cgb_pack_pair_word
+		cgb_store_pair_word d5,d3,16,160(a0)
+		cgb_store_pair_last_word d5,d3,200(a0)
+		cgb_store_pair_word d4,d2,8,40(a0)
+		cgb_store_pair_word d4,d2,16,80(a0)
+		cgb_store_pair_last_word d4,d2,120(a0)
+		cgb_store_pair_word d4,d2,0,(a0)+
+		dbra	d6,cgb_aga_plot_word
 		rts
 
 cgb_line_ptr:
@@ -1480,8 +1599,7 @@ cgb_pack_plane_pair:	MACRO
 		or.l	4(a4,d1.w*8),d3
 		ENDM
 
-; a0 = first byte of plane 0. a3 = index row. a2/a4 = plane LUTs.
-cgb_plot_planes:
+cgb_plot_planar_setup: MACRO
 		move.l	cgb_plane_bytes,d4
 		moveq.l	#0,d5
 		move.b	cgb_draw_depth,d5
@@ -1490,6 +1608,49 @@ cgb_plot_planes:
 		mulu.l	d4,d0
 		lea	(a0,d0.l),a5
 		moveq.l	#20-1,d6
+		ENDM
+
+cgb_store_planar_byte: MACRO
+		; Enter at the highest active plane and write back toward plane 0.
+		move.l	a5,a1
+		addq.l	#1,a5
+		cmp.b	#5,d5
+		blo.s	cgb_plot_shallow\@
+		beq.s	cgb_store_plane4\@
+		move.b	d3,(a1)
+		sub.l	d4,a1
+cgb_store_plane4\@:
+		bfextu	d3{16:8},d0
+		move.b	d0,(a1)
+		sub.l	d4,a1
+cgb_store_plane3\@:
+		move.b	d2,(a1)
+		sub.l	d4,a1
+cgb_store_plane2\@:
+		bfextu	d2{16:8},d0
+		move.b	d0,(a1)
+		sub.l	d4,a1
+cgb_store_plane1\@:
+		bfextu	d2{8:8},d0
+		move.b	d0,(a1)
+		sub.l	d4,a1
+cgb_store_plane0\@:
+		bfextu	d2{0:8},d0
+		move.b	d0,(a1)
+		dbra	d6,\1
+		rts
+cgb_plot_shallow\@:
+		cmp.b	#3,d5
+		bhi.s	cgb_store_plane3\@
+		beq.s	cgb_store_plane2\@
+		cmp.b	#2,d5
+		beq.s	cgb_store_plane1\@
+		bra.s	cgb_store_plane0\@
+		ENDM
+
+; a0 = plane 0, a3 = index row, a2/a4 = per-pixel LUTs.
+cgb_plot_planes:
+		cgb_plot_planar_setup
 		moveq.l	#0,d1
 cgb_plot_byte:
 		move.b	(a3)+,d1
@@ -1501,41 +1662,37 @@ cgb_plot_byte:
 		cgb_pack_plane_pair
 		cgb_pack_plane_pair
 		cgb_pack_plane_pair
-		; Enter at the highest active plane and write back toward plane 0.
-		move.l	a5,a1
-		addq.l	#1,a5
-		cmp.b	#5,d5
-		blo.s	cgb_plot_shallow
-		beq.s	cgb_store_plane4
-		move.b	d3,(a1)
-		sub.l	d4,a1
-cgb_store_plane4:
-		bfextu	d3{16:8},d0
-		move.b	d0,(a1)
-		sub.l	d4,a1
-cgb_store_plane3:
-		move.b	d2,(a1)
-		sub.l	d4,a1
-cgb_store_plane2:
-		bfextu	d2{16:8},d0
-		move.b	d0,(a1)
-		sub.l	d4,a1
-cgb_store_plane1:
-		bfextu	d2{8:8},d0
-		move.b	d0,(a1)
-		sub.l	d4,a1
-cgb_store_plane0:
-		bfextu	d2{0:8},d0
-		move.b	d0,(a1)
-		dbra	d6,cgb_plot_byte
+		cgb_store_planar_byte cgb_plot_byte
+
+cgb_plot_os_pairs:
+		cmp.b	#5,cgb_draw_depth
+		blo.s	cgb_plot_os_pair_shallow
+		move.l	cgb_plane_bytes,a4
+		moveq.l	#10-1,d6
+cgb_os_plot_word:
+		cgb_pack_pair_word
+		cgb_store_pair_word d4,d2,0,(a0)
+		lea	(a0,a4.l),a1
+		cgb_store_pair_word d4,d2,8,(a1)
+		add.l	a4,a1
+		cgb_store_pair_word d4,d2,16,(a1)
+		add.l	a4,a1
+		cgb_store_pair_last_word d4,d2,(a1)
+		add.l	a4,a1
+		cgb_store_pair_word d5,d3,16,(a1)
+		cmp.b	#6,cgb_draw_depth
+		bne.s	cgb_os_plot_word_next
+		add.l	a4,a1
+		cgb_store_pair_last_word d5,d3,(a1)
+cgb_os_plot_word_next:
+		addq.l	#2,a0
+		dbra	d6,cgb_os_plot_word
 		rts
-cgb_plot_shallow:
-		cmp.b	#3,d5
-		bhi.s	cgb_store_plane3
-		beq.s	cgb_store_plane2
-		cmp.b	#2,d5
-		beq.s	cgb_store_plane1
-		bra.s	cgb_store_plane0
+cgb_plot_os_pair_shallow:
+		cgb_plot_planar_setup
+cgb_plot_os_pair_byte:
+		cgb_pack_pair_byte
+		cgb_store_planar_byte cgb_plot_os_pair_byte
 
 cgb_build_os_pens:
 		moveq.l	#32,d0
@@ -1543,10 +1700,37 @@ cgb_build_os_pens:
 		blo.s	cgb_os_pen_go
 		moveq.l	#64,d0
 cgb_os_pen_go:
+		tst.b	cgb_os_pens_valid
+		beq.s	cgb_os_pens_new
+		cmp.w	cgb_pen_max,d0
+		bne.s	cgb_os_pens_new
+		move.b	cgb_white_frame,d1
+		cmp.b	cgb_os_pens_white,d1
+		bne.s	cgb_os_pens_new
+		; Compare both raw palettes so boot, I/O and snapshot writes are covered.
+		lea	cgb_bg_pal,a0
+		lea	cgb_os_palette,a1
+		moveq.l	#128/4-1,d1
+cgb_os_pens_check:
+		cmpm.l	(a0)+,(a1)+
+		bne.s	cgb_os_pens_new
+		dbra	d1,cgb_os_pens_check
+		rts
+cgb_os_pens_new:
 		bsr.l	cgb_build_pens
+		bsr.l	cgb_build_os_rgb
+		lea	cgb_bg_pal,a0
+		lea	cgb_os_palette,a1
+		moveq.l	#128/4-1,d1
+cgb_os_pens_save:
+		move.l	(a0)+,(a1)+
+		dbra	d1,cgb_os_pens_save
+		move.b	cgb_white_frame,cgb_os_pens_white
+		st	cgb_os_pens_valid
 		rts
 
 cgb_build_pens:
+		clr.b	cgb_os_pens_valid
 		move.w	d0,cgb_pen_max
 		cmp.w	#64,d0
 		blo.w	cgb_pens_map
@@ -1675,7 +1859,7 @@ cgb_index_live:
 		move.b	d1,d0
 		rts
 
-cgb_load_os_pal:
+cgb_build_os_rgb:
 		move.l	cgb_rgb,a0
 		move.w	cgb_pen_max,(a0)+
 		clr.w	(a0)+
@@ -1712,6 +1896,9 @@ cgb_load_split:
 		bra.w	cgb_load_one
 cgb_load_end:
 		clr.l	(a0)
+		rts
+
+cgb_load_os_pal:
 		move.l	gb_screen_ptr,a0
 		lea	sc_ViewPort(a0),a0
 		move.l	cgb_rgb,a1
@@ -1745,12 +1932,20 @@ cgb_channel:
 		rts
 
 cgb_pack_index:
-		lea	cgb_pen,a2
-		bra.s	cgb_pack_pixels
+		lea	cgb_pen,a0
+		tst.l	cgb_pair_lut
+		beq.s	cgb_pack_pixels
+		cmp.w	#64,cgb_pen_max		;The 64-pen OS map is identity.
+		bne.s	cgb_pack_cached
+		move.l	cgb_index,a2
+		rts
 
 cgb_pack_window:
-		lea	cgb_win_pen,a2
+		lea	cgb_win_pen,a0
+		tst.l	cgb_pair_lut
+		bne.s	cgb_pack_cached
 cgb_pack_pixels:
+		move.l	a0,a2
 		move.l	cgb_index,a0
 		move.l	game_array,a1
 		move.w	#160*144/8-1,d0
@@ -1773,7 +1968,63 @@ cgb_pack_block:
 		move.b	(a0)+,d1
 		move.b	(a2,d1.w),(a1)+
 		dbra	d0,cgb_pack_block
+		move.l	game_array,a2
 		rts
+
+cgb_copy_pixel_pair: MACRO
+		move.w	(a0)+,d1
+		move.\1	(a3,d1.w*\2),(a1)+
+		ENDM
+
+cgb_pack_cached:
+		moveq.l	#2,d0
+		bsr.l	cgb_prepare_pairs
+		move.l	a2,a3
+		move.l	cgb_index,a0
+		move.l	game_array,a1
+		move.w	#160*144/8-1,d0
+cgb_pack_cached_block:
+		cgb_copy_pixel_pair w,2
+		cgb_copy_pixel_pair w,2
+		cgb_copy_pixel_pair w,2
+		cgb_copy_pixel_pair w,2
+		dbra	d0,cgb_pack_cached_block
+		move.l	game_array,a2
+		rts
+
+; a0 = pen values, single bytes for 1x or repeated words for 2x.
+cgb_make_chunky_lut: MACRO
+		move.l	a0,a3
+		move.l	cgb_pair_lut,a2
+		moveq.l	#64-1,d3
+cgb_chunky_bank\@:
+		moveq.l	#0,d2
+		move.\1	(a3)+,d2
+		IFNE	\3-2
+		swap	d2
+		ELSE
+		lsl.w	#8,d2
+		ENDC
+		move.l	a0,a1
+		moveq.l	#64-1,d1
+cgb_chunky_entry\@:
+		move.\1	(a1)+,d2
+		move.\2	d2,(a2)+
+		dbra	d1,cgb_chunky_entry\@
+		lea	192*\3(a2),a2
+		dbra	d3,cgb_chunky_bank\@
+		ENDM
+
+cgb_init_chunky_pairs:
+		cmp.b	#3,d0
+		beq.s	cgb_init_doubled_pairs
+		cgb_make_chunky_lut b,w,2
+		bra.w	cgb_pair_return
+cgb_init_doubled_pairs:
+		bsr.l	cgb_build_win_single_pairs
+		move.l	window_scale_table,a0
+		cgb_make_chunky_lut w,l,4
+		bra.w	cgb_pair_return
 
 cgb_build_win_pens:
 		move.l	wzonka_ptr,d0
@@ -1981,6 +2232,12 @@ cgb_rel_rts:
 
 ; Each CGB index maps directly to two copies of its current Workbench pen.
 cgb_build_win_pairs:
+		tst.l	cgb_pair_lut
+		beq.s	cgb_build_win_single_pairs
+		lea	cgb_win_pen,a0
+		moveq.l	#3,d0
+		bra.w	cgb_prepare_pairs
+cgb_build_win_single_pairs:
 		lea	cgb_win_pen,a0
 		move.l	window_scale_table,a1
 		moveq.l	#64-1,d0
@@ -2005,8 +2262,13 @@ cgb_scale_window_2x:
 		move.l	wzonka_game_y,d3
 		move.w	#144-1,d5
 		moveq.l	#0,d0
+		tst.l	cgb_pair_lut
+		beq.s	cgb_scale_2x_row
+		move.l	cgb_pair_lut,a3
 cgb_scale_2x_row:
 		moveq.l	#160/8-1,d6
+		tst.l	cgb_pair_lut
+		bne.s	cgb_scale_2x_cached
 cgb_scale_2x_block:
 		cgb_scale_double_pixel
 		cgb_scale_double_pixel
@@ -2017,6 +2279,14 @@ cgb_scale_2x_block:
 		cgb_scale_double_pixel
 		cgb_scale_double_pixel
 		dbra	d6,cgb_scale_2x_block
+		bra.s	cgb_scale_2x_row_ready
+cgb_scale_2x_cached:
+		cgb_copy_pixel_pair l,4
+		cgb_copy_pixel_pair l,4
+		cgb_copy_pixel_pair l,4
+		cgb_copy_pixel_pair l,4
+		dbra	d6,cgb_scale_2x_cached
+cgb_scale_2x_row_ready:
 		cmp.w	#288,d3
 		bne.s	cgb_scale_2x_next
 		lea	-320(a1),a2
@@ -2499,7 +2769,6 @@ cgb_win_x:	dc.w	160
 cgb_tile_row:	dc.w	0
 cgb_stride:	dc.w	20
 cgb_yoff:	dc.w	0
-cgb_xoff:	dc.w	0
 cgb_pen_max:	dc.w	32
 cgb_pen_used:	dc.w	0
 cgb_near_pen:	dc.w	0
@@ -2521,8 +2790,15 @@ cgb_vram:	dc.l	0
 cgb_wram:	dc.l	0
 cgb_snap:	dc.l	0
 cgb_rgb:	dc.l	0
+cgb_pair_lut:	dc.l	0
+cgb_pair_format:dc.b	0
+		even
+cgb_pair_pens:	ds.b	64
 cgb_bg_pal:	ds.b	64
 cgb_obj_pal:	ds.b	64
+cgb_os_palette:	ds.b	128
+cgb_os_pens_valid:dc.b	0
+cgb_os_pens_white:dc.b	0
 cgb_pen:	ds.b	64
 cgb_pen_rgb:	ds.w	64
 cgb_win_pen:	ds.b	64

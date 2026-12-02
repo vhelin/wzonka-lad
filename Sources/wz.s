@@ -2759,7 +2759,6 @@ aga_mode_pal:	move.l	#PAL_MONITOR_ID!LORES_KEY,block_screen_id+4
 
 aga_mode_done:	jsr	OpenScreenTagList(a6)
 		move.l	d0,block_screen_ptr
-;		beq.w	quit_db
 
 		move.l	dos_base,a6
 		moveq.l	#2,d1
@@ -2993,24 +2992,11 @@ dbuf_alloc:	clr.b	gb_buffer_no
 		add.l	d0,a0				;to bitmap 2 (0, 1, 2, 3).
 		move.l	a0,bitmap_spc			;sprites.
 
-		move.l	graphics_base,a6
-		move.l	gb_rport_I,a1
-		jsr	InitRastPort(a6)
-		move.l	gb_rport_II,a1
-		jsr	InitRastPort(a6)
-
-		move.l	gb_rport_I,a0
-		move.l	gb_bmap_I,rp_BitMap(a0)
-		move.l	gb_rport_II,a0
-		move.l	gb_bmap_II,rp_BitMap(a0)
-
 		tst.l	output_cyber_status
-		bne.w	alloc_cyber_screen_data
+		beq.s	dbuf_alloc_done
+		bsr.w	init_window_readback_table
 
 dbuf_alloc_done:moveq.l	#0,d0				;no errors.
-		rts
-
-quit_db:	moveq.l	#1,d0				;error!
 		rts
 
 dbuf_init:	tst.b	cgb_hardware
@@ -3089,34 +3075,11 @@ center_screen_exit:
 ;		a cybergraphics screen
 ;���������������������������������������������������������������������������������������
 
-alloc_cyber_screen_data:
-		move.l	game_tmp_rast_port,a1
-		move.l	graphics_base,a6
-		jsr	InitRastPort(a6)
-		move.l	#160,d0
-		tst.b	old_refresh			;mode 144/144?
-		beq.s	no_value_fix			;yes.
-		move.l	#gb_screen_x,d0
-no_value_fix:	moveq.l	#1,d1
-		moveq.l	#4,d2
-		moveq.l	#0,d3
-		sub.l	a0,a0
-		jsr	AllocBitMap(a6)
-		move.l	d0,cyber_tmp_read_bitmap
-		beq.w	quit_db
-
-		move.l	game_tmp_rast_port,a1
-		clr.l	rp_Layer(a1)
-		move.l	d0,rp_BitMap(a1)
-		bra.w	dbuf_alloc_done
-
 ;���������������������������������������������������������������������������������������
 ;		free screen buffers and a screen
 ;���������������������������������������������������������������������������������������
 
-dbuf_dealloc:	lea	cyber_tmp_read_bitmap,a1
-		bsr.w	free_bit_maps
-		move.l	intuition_base,d0
+dbuf_dealloc:	move.l	intuition_base,d0
 		beq.s	quit_gb_scr
 		move.l	d0,a6
 		move.l	gb_screen_ptr,d0
@@ -13129,9 +13092,6 @@ gad_tools_base:	dc.l	0
 xpk_master_base:dc.l	0
 cyber_base:	dc.l	0
 
-cyber_tmp_read_bitmap:
-		dc.l	0
-
 output_cyber_status:
 		dc.l	0
 
@@ -13875,7 +13835,7 @@ menu_window:	dc.w	0
 		dc.w	menu_y
 		dc.w	WBENCHSCREEN
 
-menu_title:	dc.b	"Wzonka-Lad 1.20.00"
+menu_title:	dc.b	"Wzonka-Lad 1.21.00"
 		IFEQ	GAMEBOY_USERS
 		dc.b	"r"
 		ELSE
@@ -14172,7 +14132,7 @@ misc_txt_2:	dc.b	"GameGenie patch code",0
 ;		menu gadgets
 ;���������������������������������������������������������������������������������������
 
-menu_scr_txt:	dc.b	"Wzonka-Lad 1.20.00"
+menu_scr_txt:	dc.b	"Wzonka-Lad 1.21.00"
 		IFEQ	GAMEBOY_USERS
 		dc.b	"r"
 		ELSE
@@ -15146,7 +15106,7 @@ about_text_2:	dc.b	1
 		dc.l	about_txt_2
 		dc.l	0
 
-about_txt_1:	dc.b	"WZONKA-LAD 1.20.00"
+about_txt_1:	dc.b	"WZONKA-LAD 1.21.00"
 		IFEQ	GAMEBOY_USERS
 		dc.b	"R"
 		ELSE
@@ -15589,13 +15549,13 @@ misc_win_txt:	dc.b	"Misc settings",0
 ;		the version string
 ;���������������������������������������������������������������������������������������
 
-version_data:	dc.b	"$VER: Wzonka-Lad 1.20.00"
+version_data:	dc.b	"$VER: Wzonka-Lad 1.21.00"
 		IFEQ	GAMEBOY_USERS
 		dc.b	"r"
 		ELSE
 		dc.b	"e"
 		ENDIF
-		dc.b	" (02.12.2026)",0
+		dc.b	" (03.12.2026)",0
 		even
 
 ;���������������������������������������������������������������������������������������
@@ -16405,8 +16365,6 @@ gb_bplanes_II:	dc.l	0
 gb_bmap_I:	dc.l	0
 gb_bmap_II:	dc.l	0
 
-gb_rport_I:	dc.l	0
-gb_rport_II:	dc.l	0
 
 gb_screen_ptr:	dc.l	0
 
@@ -17320,14 +17278,10 @@ list_aga_structure:
 		dc.l	0
 
 list_screen_structure:
-		dc.l	gb_rport_I,rp_SIZEOF,MEMF_PUBLIC!MEMF_CLEAR
-		dc.l	gb_rport_II,rp_SIZEOF,MEMF_PUBLIC!MEMF_CLEAR
 		dc.l	gb_bmap_I,bm_SIZEOF,MEMF_PUBLIC!MEMF_CLEAR
 		dc.l	gb_bmap_II,bm_SIZEOF,MEMF_PUBLIC!MEMF_CLEAR
 screen_chip_1:	dc.l	gb_bplanes_I,gb_screen_x/8*gb_screen_y*4,MEMF_CHIP
 screen_chip_2:	dc.l	gb_bplanes_II,gb_screen_x/8*gb_screen_y*4,MEMF_CHIP
-
-		dc.l	game_tmp_rast_port,rp_SIZEOF,MEMF_PUBLIC!MEMF_CLEAR
 
 		dc.l	game_array,((((160+15)/16)*16)*(144+1)),MEMF_PUBLIC
 

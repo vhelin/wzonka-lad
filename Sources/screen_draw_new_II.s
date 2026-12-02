@@ -52,6 +52,18 @@ spr_col_page:	MACRO
 		lea	(a2,d3.l),a2
 		ENDM
 
+; Keep mask, plane 0/1 data, scratch, base, stride. The mask's high word
+; survives for the background adder; only its low word is reused.
+spr_merge_planes: MACRO
+		move.w	(\5),\4
+		and.w	\1,\4
+		or.w	\2,\4
+		move.w	\4,(\5)
+		and.w	\6(\5),\1
+		or.w	\3,\1
+		move.w	\1,\6(\5)
+		ENDM
+
 spr_priority_filter: MACRO
 		tst.b	spr_priority_mode
 		beq.s	spr_priority_skip\@
@@ -1193,6 +1205,18 @@ mark_loop:	move.l	#$01010101,(a6)+
 		btst	#5,d1				;x flipped?
 		bne.s	spr_c8xq_copyx			;yes.
 
+spr_merge_frame_row: MACRO
+		spr_merge_planes d6,d3,d4,d1,a4,4224
+		lea	192/8(a4),a4
+
+		swap	d6				;adder down.
+		swap	d5				;mask down.
+		ror.w	d2,d6
+		ror.w	d2,d5
+		spr_merge_planes d5,d6,d6,d1,a5,4224
+		lea	192/8(a5),a5
+		ENDM
+
 ;««««««««««««««««««««««««««««««««««««««««««««««»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»
 ;		normal output
 ;««««««««««««««««««««««««««««««««««««««««««««««»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»
@@ -1209,23 +1233,7 @@ spr_c8xq_copy:	move.w	(a6)+,d3			;d3 = 01.
 		lsr.w	d2,d4				;bits skipped.
 		ror.w	d2,d6				;d6 = and mask.
 
-		and.w	d6,(a4)				;mask p0.
-		or.w	d3,(a4)
-		add.l	#4224,a4
-		and.w	d6,(a4)				;mask p1.
-		or.w	d4,(a4)
-		sub.l	#4224-(192/8),a4		;next y.
-
-		swap	d6				;adder down.
-		swap	d5				;mask down.
-		ror.w	d2,d6				;adder bits skipped.
-		ror.w	d2,d5				;and mask bits skipped.
-		and.w	d5,(a5)
-		or.w	d6,(a5)
-		add.l	#4224,a5
-		and.w	d5,(a5)
-		or.w	d6,(a5)
-		sub.l	#4224-(192/8),a5
+		spr_merge_frame_row
 
 		dbra	d7,spr_c8xq_copy		;next y (register).
 spr_xit:	dbra	d0,spr_c8xq			;next sprite.
@@ -1257,23 +1265,7 @@ spr_c8xq_copyx:	moveq.l	#0,d3
 		lsr.w	d2,d4				;bits skipped.
 		ror.w	d2,d6				;d6 = and mask.
 
-		and.w	d6,(a4)				;mask p0.
-		or.w	d3,(a4)
-		add.l	#4224,a4
-		and.w	d6,(a4)				;mask p1.
-		or.w	d4,(a4)
-		sub.l	#4224-(192/8),a4		;next y.
-
-		swap	d6				;adder down.
-		swap	d5				;mask down.
-		ror.w	d2,d6				;adder bits skipped.
-		ror.w	d2,d5				;and mask bits skipped.
-		and.w	d5,(a5)
-		or.w	d6,(a5)
-		add.l	#4224,a5
-		and.w	d5,(a5)
-		or.w	d6,(a5)
-		sub.l	#4224-(192/8),a5
+		spr_merge_frame_row
 
 		dbra	d7,spr_c8xq_copyx		;next y (register).
 		dbra	d0,spr_c8xq			;next sprite.
@@ -1310,23 +1302,7 @@ spr_c8xq_copyy:	move.w	-(a6),d3			;d3 = 01.
 		lsr.w	d2,d4				;bits skipped.
 		ror.w	d2,d6				;d6 = and mask.
 
-		and.w	d6,(a4)				;mask p0.
-		or.w	d3,(a4)
-		add.l	#4224,a4
-		and.w	d6,(a4)				;mask p1.
-		or.w	d4,(a4)
-		sub.l	#4224-(192/8),a4		;next y.
-
-		swap	d6				;adder down.
-		swap	d5				;mask down.
-		ror.w	d2,d6				;adder bits skipped.
-		ror.w	d2,d5				;and mask bits skipped.
-		and.w	d5,(a5)
-		or.w	d6,(a5)
-		add.l	#4224,a5
-		and.w	d5,(a5)
-		or.w	d6,(a5)
-		sub.l	#4224-(192/8),a5
+		spr_merge_frame_row
 
 		dbra	d7,spr_c8xq_copyy		;next y (register).
 		dbra	d0,spr_c8xq			;next sprite.
@@ -1358,23 +1334,7 @@ spr_c8xq_copyxy:moveq.l	#0,d3
 		lsr.w	d2,d4				;bits skipped.
 		ror.w	d2,d6				;d6 = and mask.
 
-		and.w	d6,(a4)				;mask p0.
-		or.w	d3,(a4)
-		add.l	#4224,a4
-		and.w	d6,(a4)				;mask p1.
-		or.w	d4,(a4)
-		sub.l	#4224-(192/8),a4		;next y.
-
-		swap	d6				;adder down.
-		swap	d5				;mask down.
-		ror.w	d2,d6				;adder bits skipped.
-		ror.w	d2,d5				;and mask bits skipped.
-		and.w	d5,(a5)
-		or.w	d6,(a5)
-		add.l	#4224,a5
-		and.w	d5,(a5)
-		or.w	d6,(a5)
-		sub.l	#4224-(192/8),a5
+		spr_merge_frame_row
 
 		dbra	d7,spr_c8xq_copyxy		;next y (register).
 		dbra	d0,spr_c8xq			;next sprite.
@@ -1467,7 +1427,7 @@ read_pixels_and_scale:
 		move.l	#143,d3
 
 		tst.b	old_refresh			;mode 144/144?
-		beq.s	no_shifting			;yes.
+		beq.s	read_pixels_setup		;yes.
 
 shifted_blit:	move.l	#8,d4				;area x fix.
 		move.l	#16,d5				;area y fix.
@@ -1478,23 +1438,12 @@ shifted_blit:	move.l	#8,d4				;area x fix.
 		add.l	d5,d1
 		add.l	d5,d3
 
-no_shifting:	cmp.b	#1,old_render
-		bne.s	no_cyber_screen_read
-
-		move.l	game_tmp_rast_port,a1
-		move.l	gb_rport_I,a0
-		bra.s	read_pixels_a_lot
-
-no_cyber_screen_read:
+read_pixels_setup:
 		move.l	game_rast_port,a0
 		move.l	game_tmp_rast_port,a1
-
-read_pixels_a_lot:
 		move.l	graphics_base,a6
 		move.l	game_array,a2
 		gfx_time_start
-		cmp.b	#2,old_render
-		bne.s	read_pixels_os
 		IFEQ	GFX_COMPARE_READBACK
 		tst.b	window_direct_readback
 		beq.s	read_pixels_os
@@ -1510,9 +1459,6 @@ read_pixels_ready:
 ;««««««««««««««««««««««««««««««««««««««««««««««»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»
 ;		scaling
 ;««««««««««««««««««««««««««««««««««««««««««««««»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»
-
-		cmp.b	#1,old_render			;render mode?
-		beq.w	cyber_screen_data_exit		;screen!
 
 		tst.b	scaling_status
 		beq.w	no_data_scaling
@@ -1956,16 +1902,16 @@ zscreen:	lea	bm_Planes(a0),a0		;to bitmaps.
 		lea	sc_ViewPort(a0),a0
 		move.l	vp_RasInfo(a0),a1
 
-		move.w	bg_scroll_x+2,d0
-		add.w	#8,d0
-		move.w	bg_scroll_y+2,d1
-		add.w	#16,d1
-
-		tst.b	old_refresh			;mode 144/144?
-		bne.s	use_these_values
-
 		moveq.l	#0,d0
 		moveq.l	#0,d1
+		tst.b	old_refresh			;mode 144/144?
+		beq.s	use_these_values
+		moveq.l	#16,d1
+		tst.b	cgb_hardware			;CGB already scrolled its image.
+		bne.s	use_these_values
+		move.w	bg_scroll_x+2,d0
+		addq.w	#8,d0
+		add.w	bg_scroll_y+2,d1
 
 use_these_values:
 		move.w	d0,ri_RxOffset(a1)
@@ -1986,8 +1932,21 @@ use_these_values:
 ;		cybergraphics screen
 ;««««««««««««««««««««««««««««««««««««««««««««««»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»
 
-cyber_screen:	bsr.w	read_pixels_and_scale
-
+cyber_screen:	moveq.l	#0,d0
+		moveq.l	#0,d1
+		tst.b	old_refresh
+		beq.s	cyber_screen_capture
+		move.l	bg_scroll_x,d0
+		move.l	bg_scroll_y,d1
+		addq.l	#8,d0
+		add.l	#16,d1
+cyber_screen_capture:
+		move.l	gb_bmap_I,a5
+		move.l	game_array,a2
+		gfx_time_start
+		bsr.l	planar_to_pens
+		gfx_time_end gfx_prof_read
+		bsr.w	cyber_screen_data_exit
 		move.l	gb_screen_ptr,a0		;the screen.
 		lea	sc_RastPort(a0),a0
 		bra.w	output_screen_pixels

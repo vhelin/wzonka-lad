@@ -2512,6 +2512,22 @@ menu_rom_run:	tst.b	cartridge_status
 		tst.l	cartridge
 		beq.w	get_message
 
+		tst.b	cgb_support
+		bne.s	menu_rom_run_start
+		move.l	cartridge,a0
+		lea	status_rom_requires_cgb_txt,a5
+		cmp.b	#$c0,$143(a0)
+		beq.s	menu_rom_run_blocked
+		tst.b	new_load
+		bne.s	menu_rom_run_start
+		tst.b	cgb_hardware
+		beq.s	menu_rom_run_start
+		lea	status_resume_requires_cgb_txt,a5
+menu_rom_run_blocked:
+		bsr.w	print_status_middle
+		bra.w	get_message
+
+menu_rom_run_start:
 		lea	menu_ptr,a0
 		bsr.b	set_window_pointer
 		lea	function_ptr,a0
@@ -3524,6 +3540,8 @@ info_text_out_x:rts
 menu_gbs_load:
 		IFEQ	GAMEBOY_USERS
 
+		tst.l	cartridge
+		beq.w	get_message
 		bsr.b	gbs_load_get_name
 		tst.l	d0
 		beq.w	get_message
@@ -3551,6 +3569,8 @@ runtime_gbs_load:
 		clr.b	(a0)
 
 		bsr.w	gbs_load
+		tst.l	d0
+		bne.s	runtime_gbs_load_done
 
 		move.l	key_file,a6
 		add.l	key_serial_area(a6),a6
@@ -3558,6 +3578,7 @@ runtime_gbs_load:
 
 		bsr.w	init_the_sound_registers
 
+runtime_gbs_load_done:
 		movem.l	(SP)+,d0-d7/a0-a6
 
 		ENDIF
@@ -3605,6 +3626,7 @@ gbs_error_no_select:
 ;���������������������������������������������������������������������������������������
 
 		IFEQ	GAMEBOY_USERS
+; Return zero only after a successful restore.
 gbs_load:	move.l	xpk_master_base,d0
 		beq.w	no_xpk_lss
 		move.l	d0,a6
@@ -3700,7 +3722,10 @@ no_xpk_lss:	move.l	dos_base,a6
 		jsr	UnLock(a6)
 
 		move.l	file_info_ptr,a0
-		move.l	fib_Size(a0),snapshot_size
+		move.l	fib_Size(a0),d0
+		cmp.l	#$2000*16+$8000+1024+$A000,d0
+		bhi.w	ssload_error_too_big_a_file
+		move.l	d0,snapshot_size
 
 		move.l	dir_n_name_ptr,d1
 		move.l	#Mode_Old,d2
@@ -3711,8 +3736,6 @@ no_xpk_lss:	move.l	dos_base,a6
 		move.l	d0,d1
 		move.l	snapshot_area,d2
 		move.l	snapshot_size,d3
-		cmp.l	#$2000*16+$8000+1024+$A000,d3
-		bhi.w	ssload_error
 		jsr	Read(a6)
 		move.l	d0,snapshot_size
 
@@ -3725,7 +3748,8 @@ no_xpk_lss:	move.l	dos_base,a6
 
 load_ok_lss:	move.l	snapshot_area,a0
 		move.l	snapshot_size,d1
-		cmp.l	#56+$8000+4+1,d1		;header, RAM, bank count and IME.
+		move.l	#56+$8000+4+1,d2		;header, RAM, bank count and IME.
+		cmp.l	d2,d1
 		blt.w	ssload_error_bad_ram
 		move.l	56+$8000(a0),d0
 		cmp.l	#16,d0
@@ -3733,10 +3757,33 @@ load_ok_lss:	move.l	snapshot_area,a0
 		cmp.l	#1,d0
 		bls.s	gbs_ram_size_ok
 		mulu.l	#$2000,d0
-		add.l	#56+$8000+4+1,d0
-		cmp.l	d0,d1
+		add.l	d0,d2
+		cmp.l	d2,d1
 		blo.w	ssload_error_bad_ram
 gbs_ram_size_ok:
+		move.l	a0,-(SP)
+		lea	(a0,d2.l),a0
+		sub.l	d2,d1
+		bsr.l	cgb_snapshot_mode
+		move.l	(SP)+,a0
+		tst.l	d0
+		bmi.w	ssload_error_bad_cgb
+		bne.s	gbs_cgb_mode
+		move.l	cartridge,a1
+		cmp.b	#$c0,$143(a1)
+		beq.w	ssload_error_cgb_required
+		bra.s	gbs_check_runtime_mode
+gbs_cgb_mode:
+		tst.b	cgb_support
+		beq.w	ssload_error_cgb_disabled
+		moveq.l	#-1,d0
+gbs_check_runtime_mode:
+		cmp.b	#INPUT_GBS_LOAD,input_status
+		bne.s	gbs_restore_mode
+		cmp.b	cgb_hardware,d0
+		bne.w	ssload_error_gbs_mode
+gbs_restore_mode:
+		move.b	d0,cgb_hardware
 		lea	z80_registers,a1
 
 		move.b	(a0)+,z80_halt
@@ -3854,27 +3901,42 @@ no_banks_rest:	move.b	(a0)+,i_flag			;interrupt flag.
 							;the new_load flag.
 		lea	status_gbs_loaded_txt,a5
 		bsr.w	print_status_middle
-
-ssload_error:	rts
+		moveq.l	#0,d0
+		rts
 
 ssload_error_bad_ram:
 		lea	status_bad_gbs_ram_txt,a5
-		bsr.w	print_status_middle
-		rts
+		bra.s	ssload_report_error
+
+ssload_error_bad_cgb:
+		lea	status_bad_gbs_cgb_txt,a5
+		bra.s	ssload_report_error
+
+ssload_error_cgb_required:
+		lea	status_gbs_cgb_required_txt,a5
+		bra.s	ssload_report_error
+
+ssload_error_cgb_disabled:
+		lea	status_gbs_enable_cgb_txt,a5
+		bra.s	ssload_report_error
+
+ssload_error_gbs_mode:
+		lea	status_gbs_mode_txt,a5
+		bra.s	ssload_report_error
 
 ssload_error_file_not_found:
 		lea	status_file_not_found_txt,a5
-		bsr.w	print_status_middle
-		rts
+		bra.s	ssload_report_error
 
 ssload_error_xpk_error:
 		lea	status_xpk_error_txt,a5
-		bsr.w	print_status_middle
-		rts
+		bra.s	ssload_report_error
 
 ssload_error_too_big_a_file:
 		lea	status_too_big_a_file_txt,a5
+ssload_report_error:
 		bsr.w	print_status_middle
+		moveq.l	#-1,d0
 		rts
 
 		ENDIF
@@ -5066,6 +5128,7 @@ misc_jmp_table:	dc.l	misc_forbid_permit
 		dc.l	misc_window_readback
 		dc.l	misc_cache_graphics
 		dc.l	misc_hz60_always
+		dc.l	misc_cgb_support
 
 ;���������������������������������������������������������������������������������������
 ;		get a new patch code
@@ -5270,6 +5333,12 @@ misc_hz60_always:
 		move.l	misc_b_hz60,a0
 		bsr.w	get_checkbox
 		move.b	d0,hz60_always
+		bra.w	get_message
+
+misc_cgb_support:
+		move.l	misc_b_cgb,a0
+		bsr.w	get_checkbox
+		move.b	d0,cgb_support
 		bra.w	get_message
 
 ; Emulated frames stay at 60Hz. Presents still land on the vertical blank,
@@ -6292,12 +6361,15 @@ save_window_readback_pref:
 		move.b	cache_graphics,(a5)+
 		move.l	#$485A3630,(a5)+		;"HZ60"
 		move.b	hz60_always,(a5)+
+		move.l	#$43474253,(a5)+		;"CGBS"
+		move.b	cgb_support,(a5)+
 		rts
 
 load_window_readback_pref:
 		clr.b	cache_graphics
 		clr.b	window_direct_readback
 		clr.b	hz60_always
+		move.b	#1,cgb_support
 		cmp.l	#$57445242,(a2)+
 		bne.s	window_readback_pref_done
 		cmp.b	#1,(a2)+
@@ -6312,9 +6384,15 @@ load_cache_graphics_pref:
 load_hz60_pref:
 		cmp.l	#$485A3630,(a2)+
 		bne.s	window_readback_pref_done
-		cmp.b	#1,(a2)
-		bne.s	window_readback_pref_done
+		cmp.b	#1,(a2)+
+		bne.s	load_cgb_support_pref
 		move.b	#1,hz60_always
+load_cgb_support_pref:
+		cmp.l	#$43474253,(a2)+
+		bne.s	window_readback_pref_done
+		tst.b	(a2)
+		bne.s	window_readback_pref_done
+		clr.b	cgb_support
 window_readback_pref_done:
 		rts
 
@@ -13797,7 +13875,7 @@ menu_window:	dc.w	0
 		dc.w	menu_y
 		dc.w	WBENCHSCREEN
 
-menu_title:	dc.b	"Wzonka-Lad 1.13.00"
+menu_title:	dc.b	"Wzonka-Lad 1.20.00"
 		IFEQ	GAMEBOY_USERS
 		dc.b	"r"
 		ELSE
@@ -13893,6 +13971,7 @@ misc_b_6:	dc.l	0
 misc_b_readback:dc.l	0
 misc_b_cache:	dc.l	0
 misc_b_hz60:	dc.l	0
+misc_b_cgb:	dc.l	0
 misc_b_str_1:	dc.l	0
 misc_b_str_2:	dc.l	0
 misc_b_str_3:	dc.l	0
@@ -13903,8 +13982,8 @@ misc_str_1:	dc.l	0
 misc_str_2:	dc.l	0
 misc_str_3:	dc.l	0
 
-misc_g_y	=20
-misc_patch_y	=misc_g_y+29
+misc_g_y	=17
+misc_patch_y	=misc_g_y+40
 
 misc_gadgets:	dc.w	100,misc_g_y
 		dc.l	PLACETEXT_RIGHT
@@ -13959,6 +14038,15 @@ misc_gadgets:	dc.w	100,misc_g_y
 		dc.l	alter_tags_checkbox
 		dc.l	hz60_always
 		dc.l	misc_b_hz60
+
+		dc.w	100,misc_g_y+13*6
+		dc.l	PLACETEXT_RIGHT
+		dc.l	misc_b_cgb_txt
+		dc.w	11
+		dc.w	5				;checkbox_kind!
+		dc.l	alter_tags_checkbox
+		dc.l	cgb_support
+		dc.l	misc_b_cgb
 
 		dc.w	260,71+misc_patch_y
 		dc.l	PLACETEXT_IN
@@ -14042,6 +14130,8 @@ misc_b_cache_txt:dc.b	"Cache graphics",0
 		even
 misc_b_hz60_txt:dc.b	"60Hz always",0
 		even
+misc_b_cgb_txt:	dc.b	"CGB support",0
+		even
 
 misc_b_str_1_txt:
 		dc.b	" ",0
@@ -14082,7 +14172,7 @@ misc_txt_2:	dc.b	"GameGenie patch code",0
 ;		menu gadgets
 ;���������������������������������������������������������������������������������������
 
-menu_scr_txt:	dc.b	"Wzonka-Lad 1.13.00"
+menu_scr_txt:	dc.b	"Wzonka-Lad 1.20.00"
 		IFEQ	GAMEBOY_USERS
 		dc.b	"r"
 		ELSE
@@ -15056,7 +15146,7 @@ about_text_2:	dc.b	1
 		dc.l	about_txt_2
 		dc.l	0
 
-about_txt_1:	dc.b	"WZONKA-LAD 1.13.00"
+about_txt_1:	dc.b	"WZONKA-LAD 1.20.00"
 		IFEQ	GAMEBOY_USERS
 		dc.b	"R"
 		ELSE
@@ -15499,13 +15589,13 @@ misc_win_txt:	dc.b	"Misc settings",0
 ;		the version string
 ;���������������������������������������������������������������������������������������
 
-version_data:	dc.b	"$VER: Wzonka-Lad 1.13.00"
+version_data:	dc.b	"$VER: Wzonka-Lad 1.20.00"
 		IFEQ	GAMEBOY_USERS
 		dc.b	"r"
 		ELSE
 		dc.b	"e"
 		ENDIF
-		dc.b	" (01.12.2026)",0
+		dc.b	" (02.12.2026)",0
 		even
 
 ;���������������������������������������������������������������������������������������
@@ -15547,7 +15637,7 @@ gfx_bevel_list:	dc.w	20,10,334,65
 		dc.w	gfx_colours_x,114,gfx_colours_width,69
 		dc.w	0
 
-misc_bevel_list:dc.w	75,misc_g_y-6,255,85
+misc_bevel_list:dc.w	75,misc_g_y-6,255,98
 		dc.w	35,misc_patch_y+66,305,65
 		dc.w	0
 
@@ -17300,6 +17390,24 @@ status_gbs_loaded_txt:
 status_bad_gbs_ram_txt:
 		dc.b	"> Invalid snapshot RAM data <",0
 		even
+status_bad_gbs_cgb_txt:
+		dc.b	"> Invalid snapshot CGB data <",0
+		even
+status_gbs_cgb_required_txt:
+		dc.b	"> This ROM needs a CGB snapshot <",0
+		even
+status_gbs_enable_cgb_txt:
+		dc.b	"> Enable CGB to load this snapshot <",0
+		even
+status_rom_requires_cgb_txt:
+		dc.b	"> This ROM requires CGB support <",0
+		even
+status_resume_requires_cgb_txt:
+		dc.b	"> Reset ROM or enable CGB support <",0
+		even
+status_gbs_mode_txt:
+		dc.b	"> Pause; use GBS Load in menu <",0
+		even
 status_running_txt:
 		dc.b	"> Executing ROM <",0
 		even
@@ -17492,6 +17600,7 @@ transfer_counter:
 misc_b_code_list_selected:
 		dc.b	0
 gg_code_status:	dc.b	0
+cgb_support:	dc.b	1
 		even
 
 hz60_always:	dc.b	0

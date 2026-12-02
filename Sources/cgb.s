@@ -10,7 +10,9 @@ CGB_OFF_VRAM	= 160*144
 CGB_OFF_WRAM	= CGB_OFF_VRAM+8192
 CGB_OFF_SNAP	= CGB_OFF_WRAM+CGB_WRAM_BYTES
 CGB_OFF_RGB	= CGB_OFF_SNAP+144*128
-CGB_MEM_SIZE	= CGB_OFF_RGB+4+4+64*12+4
+CGB_OFF_TILE_LUT= CGB_OFF_RGB+4+4+64*12+4
+CGB_TILE_LUT_STRIDE= 256*8+8*4
+CGB_MEM_SIZE	= CGB_OFF_TILE_LUT+2*CGB_TILE_LUT_STRIDE
 
 cgb_alloc:
 		tst.l	cgb_mem
@@ -31,6 +33,9 @@ cgb_alloc:
 		move.l	a0,cgb_snap
 		add.l	#CGB_OFF_RGB-CGB_OFF_SNAP,a0
 		move.l	a0,cgb_rgb
+		lea	CGB_OFF_TILE_LUT-CGB_OFF_RGB(a0),a0
+		move.l	a0,cgb_tile_lut
+		bsr.l	cgb_build_tile_lut
 		bsr.l	cgb_win_reset
 cgb_alloc_ok:
 		moveq.l	#1,d0
@@ -41,6 +46,8 @@ cgb_alloc_fail:
 
 cgb_detect:
 		clr.b	cgb_hardware
+		tst.b	cgb_support
+		beq.s	cgb_detect_rts
 		tst.l	cartridge
 		beq.s	cgb_detect_rts
 		move.l	a0,-(SP)			;A0 may already hold the guest PC.
@@ -58,7 +65,10 @@ cgb_detect_rts:
 
 ; Called from Run before Forbid, so the OS screen can be reopened.
 cgb_prepare_display:
+		tst.b	new_load
+		beq.s	cgb_prepare_active
 		bsr.l	cgb_detect
+cgb_prepare_active:
 		tst.b	cgb_hardware
 		bne.s	cgb_prepare_screen
 		bsr.l	cgb_release_winpens
@@ -224,13 +234,6 @@ cgb_zero_loop:
 		move.l	d1,(a0)+
 		subq.l	#1,d0
 		bne.s	cgb_zero_loop
-		rts
-
-cgb_fill:
-cgb_fill_loop:
-		move.l	d1,(a0)+
-		subq.l	#1,d0
-		bne.s	cgb_fill_loop
 		rts
 
 cgb_copy:
@@ -789,13 +792,18 @@ cgb_scan_out:
 ; d0.w = line. Writes the index row and, for AGA Full GFX, a palette snapshot.
 cgb_render_y:
 		move.w	d0,cgb_y
+		mulu.w	#160,d0
+		add.l	cgb_index,d0
+		move.l	d0,cgb_row_dest
 		move.l	gb_memory,a0
 		move.b	$ff40(a0),cgb_lcdc
-		bsr.l	cgb_clear_sprite_row
-		bsr.l	cgb_draw_bg
-		bsr.l	cgb_draw_window
+		bsr.l	cgb_draw_tiles
+		btst	#1,cgb_lcdc
+		beq.s	cgb_render_palette
 		bsr.l	cgb_draw_sprites
+		beq.s	cgb_render_palette
 		bsr.l	cgb_composite
+cgb_render_palette:
 		tst.b	old_render
 		bne.s	cgb_render_done
 		tst.b	old_refresh
@@ -804,7 +812,6 @@ cgb_render_done:
 		rts
 
 cgb_clear_sprite_row:
-		; BG overwrites both rows; the sprite sentinel guards its priority and X.
 		lea	cgb_spr,a0
 		moveq.l	#160/4-1,d0
 		moveq.l	#-1,d1
@@ -813,271 +820,219 @@ cgb_clear_spr:
 		dbra	d0,cgb_clear_spr
 		rts
 
-cgb_draw_bg:
-		move.l	gb_memory,a6
-		moveq.l	#0,d0
-		move.b	$ff42(a6),d0
-		add.w	cgb_y,d0
-		and.w	#255,d0
-		move.w	d0,cgb_py
-		moveq.l	#0,d0
-		move.b	$ff43(a6),d0
-		move.w	d0,cgb_px
-		clr.w	cgb_x
-		move.w	d0,cgb_skip
-		and.w	#7,cgb_skip
-		lsr.w	#3,d0
-		and.w	#31,d0
-		move.w	d0,cgb_col
-cgb_bg_tile:
-		cmp.w	#160,cgb_x
-		bhs.w	cgb_bg_done
-		move.w	cgb_py,d0
-		lsr.w	#3,d0
-		and.w	#31,d0
-		lsl.w	#5,d0
-		add.w	cgb_col,d0
-		move.w	cgb_py,d5
-		and.w	#7,d5
-		bsr.l	cgb_map_fetch
-		moveq.l	#0,d6
-		bsr.l	cgb_pattern
-		move.b	d3,d2
-		move.w	cgb_skip,d3
-		bsr.l	cgb_plot8
-		clr.w	cgb_skip
-		addq.w	#1,cgb_col
-		and.w	#31,cgb_col
-		bra.w	cgb_bg_tile
-cgb_bg_done:
-		rts
+cgb_plot_tile_half:	MACRO
+		move.l	\1(a2,d0.w*8),d5
+		move.l	\1(a2,d1.w*8),d4
+		add.l	d4,d4
+		or.l	d4,d5
+		or.l	d2,d5
+		move.l	d5,(a0)+
+		move.l	d3,(a1)+
+		ENDM
 
-cgb_draw_window:
-		move.b	cgb_lcdc,d0
-		btst	#5,d0
-		beq.w	cgb_win_rts
+cgb_draw_tiles:
 		move.l	gb_memory,a6
+		move.w	#160,cgb_win_x
+		btst	#5,cgb_lcdc
+		beq.s	cgb_bg_setup
 		moveq.l	#0,d0
 		move.b	$ff4a(a6),d0
 		cmp.w	cgb_y,d0
-		bhi.w	cgb_win_rts
+		bhi.s	cgb_bg_setup
+		; Keep advancing the window line even when WX is off the right edge.
+		addq.w	#1,cgb_win_line
 		moveq.l	#0,d0
 		move.b	$ff4b(a6),d0
-		sub.w	#7,d0
-		bmi.w	cgb_win_left
+		subq.w	#7,d0
+		ble.s	cgb_window_span
 		cmp.w	#160,d0
-		bhs.w	cgb_win_count
-		move.w	d0,cgb_x
-		clr.w	cgb_skip
-		bra.w	cgb_win_tiles
-cgb_win_left:
-		neg.w	d0
-		move.w	d0,cgb_skip
-		clr.w	cgb_x
-cgb_win_tiles:
-		clr.w	cgb_col
-cgb_win_tile:
-		cmp.w	#160,cgb_x
-		bhs.w	cgb_win_count
-		move.w	cgb_win_line,d0
-		lsr.w	#3,d0
-		and.w	#31,d0
-		lsl.w	#5,d0
-		add.w	cgb_col,d0
-		move.w	cgb_win_line,d5
-		and.w	#7,d5
-		move.b	cgb_lcdc,d1
-		bset	#3,d1
-		btst	#6,cgb_lcdc
-		bne.s	cgb_win_map
-		bclr	#3,d1
-cgb_win_map:
-		move.b	d1,cgb_lcdc_win
-		bsr.l	cgb_map_fetch_win
-		moveq.l	#0,d6
-		bsr.l	cgb_pattern
-		move.b	d3,d2
-		move.w	cgb_skip,d3
-		bsr.l	cgb_plot8
-		clr.w	cgb_skip
-		addq.w	#1,cgb_col
-		and.w	#31,cgb_col
-		bra.w	cgb_win_tile
-cgb_win_count:
-		addq.w	#1,cgb_win_line
-cgb_win_rts:
-		rts
-
-; d0 = tile column + row*32. d5 = row inside the tile. Uses LCDC bit 3.
-cgb_map_fetch:
-		move.b	cgb_lcdc,d1
-		bra.s	cgb_map_fetch_go
-cgb_map_fetch_win:
-		move.b	cgb_lcdc_win,d1
-cgb_map_fetch_go:
-		move.w	d0,d2
-		and.w	#1023,d2
-		move.l	#$1800,d0
-		btst	#3,d1
-		beq.s	cgb_map_base
-		move.l	#$1c00,d0
-cgb_map_base:
-		add.l	d2,d0
-		bsr.l	cgb_vram_bytes
-		move.b	d0,cgb_tile
-		move.b	d1,cgb_attr
-		move.w	d5,d4
-		btst	#6,cgb_attr
-		beq.s	cgb_map_row
-		moveq.l	#7,d0
-		sub.w	d4,d0
-		move.w	d0,d4
-cgb_map_row:
-		move.b	cgb_tile,d2
-		move.b	cgb_attr,d3
-		rts
-
-; d2 = tile, d3 = attr, d4 = row 0..7. d6 nonzero forces the $8000 set.
-cgb_pattern:
-		tst.b	d6
-		bne.s	cgb_pat_uns
-		btst	#4,cgb_lcdc
-		bne.s	cgb_pat_uns
-		move.b	d2,d5
-		ext.w	d5
-		ext.l	d5
-		lsl.l	#4,d5
-		add.l	#$1000,d5
-		bra.s	cgb_pat_row
-cgb_pat_uns:
+		bhs.s	cgb_bg_setup
+		move.w	d0,cgb_win_x
+cgb_bg_setup:
 		moveq.l	#0,d5
-		move.b	d2,d5
-		lsl.l	#4,d5
-cgb_pat_row:
-		move.w	d4,d0
-		add.w	d0,d0
-		add.w	d0,d5
-		move.l	d5,d0
+		move.b	$ff42(a6),d5
+		add.w	cgb_y,d5
+		moveq.l	#0,d6
+		move.b	$ff43(a6),d6
+		move.w	d6,d3
+		and.w	#7,d3
+		lsr.w	#3,d6
 		moveq.l	#0,d1
-		btst	#3,d3
-		beq.s	cgb_pat_bank
-		moveq.l	#1,d1
-cgb_pat_bank:
-		bsr.l	cgb_vram_bank
-		move.b	(a0),d0
-		move.b	1(a0),d1
-		rts
+		moveq.l	#0,d7
+		move.w	cgb_win_x,d7
+		move.w	#$1800,d0
+		btst	#3,cgb_lcdc
+		beq.s	cgb_bg_span
+		move.w	#$1c00,d0
+cgb_bg_span:
+		bsr.s	cgb_tile_span
+		move.w	cgb_win_x,d0
+		cmp.w	#160,d0
+		beq.s	cgb_tiles_done
+cgb_window_span:
+		move.w	d0,d1
+		moveq.l	#0,d3
+		tst.w	d1
+		bpl.s	cgb_win_setup
+		move.w	d1,d3
+		neg.w	d3
+		moveq.l	#0,d1
+cgb_win_setup:
+		move.w	cgb_win_line,d5
+		subq.w	#1,d5
+		moveq.l	#0,d6
+		move.l	#160,d7
+		move.w	#$1800,d0
+		btst	#6,cgb_lcdc
+		beq.s	cgb_tile_span
+		move.w	#$1c00,d0
 
-; d0 = offset in an 8K bank. d1 = bank 0 or 1. a0 = byte address.
-cgb_vram_bank:
-		move.l	gb_memory,a0
-		add.l	#$8000,a0
-		move.l	cgb_vram,a1
-		cmp.b	cgb_vbk,d1
-		beq.s	cgb_vram_mapped
-		move.l	a1,a0
-cgb_vram_mapped:
-		add.l	d0,a0
-		rts
-
-; d0 = offset. Returns bank 0 in d0 and bank 1 in d1.
-cgb_vram_bytes:
-		move.l	d0,d2
-		move.l	gb_memory,a0
-		add.l	#$8000,a0
-		move.l	cgb_vram,a1
-		tst.b	cgb_vbk
-		bne.s	cgb_vram_swapped
-		move.b	(a0,d2.l),d0
-		move.b	(a1,d2.l),d1
-		rts
-cgb_vram_swapped:
-		move.b	(a1,d2.l),d0
-		move.b	(a0,d2.l),d1
-		rts
-
-; d0/d1 = pattern bytes, d2 = attribute, d3 = pixels to skip.
-cgb_plot8:
-		lea	cgb_bg,a0
-		move.w	cgb_x,d5
-		add.w	d5,a0
+; d0 = map base, d1/d7 = start/end X, d3 = left clip, d5/d6 = map Y/column.
+cgb_tile_span:
+		move.l	cgb_row_dest,a0
+		add.l	a0,d7
+		adda.w	d1,a0
 		lea	cgb_bgpri,a1
-		add.w	d5,a1
+		adda.w	d1,a1
+		move.w	d5,d4
+		and.w	#7,d4
+		add.w	d4,d4
+		move.w	d4,cgb_tile_row
+		lsr.w	#3,d5
+		and.w	#31,d5
+		lsl.w	#5,d5
+		add.w	d5,d0
+		move.l	gb_memory,a3
+		add.l	#$8000,a3
+		move.l	cgb_vram,a4
+		tst.b	cgb_vbk
+		beq.s	cgb_tile_maps
+		move.l	a3,a5
+		move.l	a4,a3
+		move.l	a5,a4
+cgb_tile_maps:
+		lea	(a3,d0.w),a5
+		lea	(a4,d0.w),a6
+		btst	#4,cgb_lcdc
+		bne.s	cgb_tile_next
+		lea	$1000(a3),a3
+		lea	$1000(a4),a4
+cgb_tile_next:
+		move.b	(a5,d6.w),d0
+		move.b	(a6,d6.w),d2
+		and.w	#$ff,d0
+		btst	#4,cgb_lcdc
+		bne.s	cgb_tile_unsigned
+		ext.w	d0
+cgb_tile_unsigned:
+		lsl.w	#4,d0
+		move.w	cgb_tile_row,d1
+		btst	#6,d2
+		beq.s	cgb_tile_y
+		eor.w	#14,d1
+cgb_tile_y:
+		add.w	d1,d0
+		btst	#3,d2
+		bne.s	cgb_tile_bank1
+		move.w	(a3,d0.w),d0
+		bra.s	cgb_tile_pixels
+cgb_tile_bank1:
+		move.w	(a4,d0.w),d0
+cgb_tile_pixels:
+		bfextu	d0{24:8},d1
+		lsr.w	#8,d0
 		tst.w	d3
-		bne.s	cgb_plot_clipped
-		cmp.w	#160-8,d5
-		bhi.s	cgb_plot_clipped
-		lea	cgb_nibble_pixels,a2
+		bne.w	cgb_plot_clipped
+		lea	8(a0),a2
+		cmp.l	a2,d7
+		blo.w	cgb_plot_clipped
+		move.l	cgb_tile_lut,a2
 		btst	#5,d2
 		beq.s	cgb_plot_forward
-		lea	64(a2),a2
-		ror.b	#4,d0
-		ror.b	#4,d1
+		lea	CGB_TILE_LUT_STRIDE(a2),a2
 cgb_plot_forward:
-		moveq.l	#0,d3
 		btst	#7,d2
 		beq.s	cgb_plot_no_priority
 		move.l	#$80808080,d3
 cgb_plot_no_priority:
-		moveq.l	#7,d4
-		and.w	d2,d4
-		lsl.w	#2,d4
-		mulu.l	#$01010101,d4
-		moveq.l	#1,d2
-cgb_plot4:
-		bfextu	d0{24:4},d5
-		bfextu	d1{24:4},d7
-		move.l	(a2,d5.w*4),d5
-		move.l	(a2,d7.w*4),d7
-		add.l	d7,d7
-		or.l	d7,d5
-		move.l	d5,d7
-		or.l	d4,d7
-		move.l	d7,(a0)+
-		or.l	d3,d5
-		move.l	d5,(a1)+
-		lsl.b	#4,d0
-		lsl.b	#4,d1
-		dbra	d2,cgb_plot4
-		addq.w	#8,cgb_x
+		and.w	#7,d2
+		move.l	256*8(a2,d2.w*4),d2
+		cgb_plot_tile_half 0
+		cgb_plot_tile_half 4
+cgb_plot_done:
+		addq.w	#1,d6
+		and.w	#31,d6
+		moveq.l	#0,d3
+		cmp.l	a0,d7
+		bhi.w	cgb_tile_next
+cgb_tiles_done:
 		rts
+
 cgb_plot_clipped:
-		moveq.l	#0,d4
+		move.w	d3,d4
 cgb_plot_col:
-		cmp.w	#160,cgb_x
-		bhs.w	cgb_plot_done
-		cmp.b	d4,d3
-		bhi.w	cgb_plot_skip
+		cmp.l	a0,d7
+		bls.s	cgb_tiles_done
 		moveq.l	#7,d5
 		sub.b	d4,d5
 		btst	#5,d2
-		beq.w	cgb_plot_bit
+		beq.s	cgb_plot_bit
 		move.b	d4,d5
 cgb_plot_bit:
-		moveq.l	#0,d7
+		moveq.l	#0,d3
 		btst	d5,d0
 		beq.s	cgb_plot_hi
-		moveq.l	#1,d7
+		moveq.l	#1,d3
 cgb_plot_hi:
 		btst	d5,d1
-		beq.s	cgb_plot_put
-		or.b	#2,d7
-cgb_plot_put:
+		beq.s	cgb_plot_combine
+		or.b	#2,d3
+cgb_plot_combine:
+		move.b	d2,d5
+		and.b	#$80,d5
+		move.b	d5,(a1)+
 		move.b	d2,d5
 		and.b	#7,d5
 		lsl.b	#2,d5
-		or.b	d7,d5
+		or.b	d3,d5
 		move.b	d5,(a0)+
-		move.b	d2,d5
-		and.b	#$80,d5
-		or.b	d7,d5
-		move.b	d5,(a1)+
-		addq.w	#1,cgb_x
-cgb_plot_skip:
 		addq.b	#1,d4
 		cmp.b	#8,d4
-		blo.w	cgb_plot_col
-cgb_plot_done:
+		blo.s	cgb_plot_col
+		bra.w	cgb_plot_done
+
+; a0 = LUT storage. Each direction has 256 expanded pattern bytes,
+; followed by the eight replicated palette bases.
+cgb_build_tile_lut:
+		lea	cgb_nibble_pixels,a1
+		moveq.l	#1,d2
+cgb_tile_lut_dir:
+		moveq.l	#0,d0
+cgb_tile_lut_byte:
+		move.w	d0,d1
+		lsr.w	#4,d1
+		move.w	d0,d3
+		and.w	#15,d3
+		tst.b	d2
+		beq.s	cgb_tile_lut_reverse
+		move.l	(a1,d1.w*4),(a0)+
+		move.l	(a1,d3.w*4),(a0)+
+		bra.s	cgb_tile_lut_next
+cgb_tile_lut_reverse:
+		move.l	(a1,d3.w*4),(a0)+
+		move.l	(a1,d1.w*4),(a0)+
+cgb_tile_lut_next:
+		addq.w	#1,d0
+		cmp.w	#256,d0
+		blo.s	cgb_tile_lut_byte
+		moveq.l	#0,d1
+		moveq.l	#7,d3
+cgb_tile_lut_palette:
+		move.l	d1,(a0)+
+		add.l	#$04040404,d1
+		dbra	d3,cgb_tile_lut_palette
+		lea	64(a1),a1
+		dbra	d2,cgb_tile_lut_dir
 		rts
 
 ; Expand a nibble to four byte lanes, MSB first, then LSB first.
@@ -1091,159 +1046,174 @@ cgb_nibble_pixels:
 		dc.l	$00000001,$01000001,$00010001,$01010001
 		dc.l	$00000101,$01000101,$00010101,$01010101
 
+; Expand a nibble into the low bits of four packed 2-bit pixels.
+cgb_sprite_nibbles:
+		dc.w	$00,$01,$04,$05,$10,$11,$14,$15,$40,$41,$44,$45,$50,$51,$54,$55
+		dc.w	$00,$40,$10,$50,$04,$44,$14,$54,$01,$41,$11,$51,$05,$45,$15,$55
+
 cgb_draw_sprites:
-		btst	#1,cgb_lcdc
-		beq.w	cgb_spr_rts
+		clr.b	cgb_sprites_found
 		moveq.l	#8,d5
 		btst	#2,cgb_lcdc
 		beq.s	cgb_spr_height
 		moveq.l	#16,d5
 cgb_spr_height:
-		move.l	d5,a5
+		move.w	d5,cgb_sprite_height
 		moveq.l	#0,d4
 		move.w	cgb_y,d4
 		add.w	#16,d4
-		move.l	d4,a4
-		move.l	gb_memory,a6
-		lea	$fe00(a6),a6
+		move.l	d4,a6
+		move.l	gb_memory,a5
+		move.l	a5,a3
+		add.l	#$8000,a3
+		lea	$fe00(a5),a5
+		move.l	cgb_vram,a4
+		tst.b	cgb_vbk
+		beq.s	cgb_spr_banks
+		move.l	a3,a0
+		move.l	a4,a3
+		move.l	a0,a4
+cgb_spr_banks:
+		lea	cgb_sprx,a1
 		moveq.l	#40-1,d7
 cgb_spr_one:
-		move.l	(a6)+,d3
+		move.l	(a5)+,d3
 		bfextu	d3{0:8},d0
-		move.w	a4,d4
+		move.w	a6,d4
 		sub.w	d0,d4
-		cmp.w	a5,d4
+		cmp.w	cgb_sprite_height,d4
 		bhs.w	cgb_spr_next
-		bfextu	d3{8:8},d1
+		bfextu	d3{8:8},d6
 		beq.w	cgb_spr_next
-		cmp.w	#160+8,d1
+		cmp.w	#160+8,d6
 		bhs.w	cgb_spr_next
 		bfextu	d3{16:8},d2
 		btst	#6,d3
 		beq.s	cgb_spr_tile
-		move.w	a5,d0
+		move.w	cgb_sprite_height,d0
 		subq.w	#1,d0
 		eor.b	d0,d4
 cgb_spr_tile:
-		cmpa.w	#8,a5
+		cmp.w	#8,cgb_sprite_height
 		beq.s	cgb_spr_row
 		and.b	#$fe,d2
-		cmp.w	#8,d4
-		blo.s	cgb_spr_row
-		addq.b	#1,d2
-		subq.w	#8,d4
 cgb_spr_row:
-		movem.l	d1-d3/d7/a6,-(SP)
-		moveq.l	#1,d6
-		bsr.l	cgb_pattern
-		move.b	d0,cgb_pat0
-		move.b	d1,cgb_pat1
-		or.b	d1,d0
-		movem.l	(SP)+,d1-d3/d7/a6
+		lsl.w	#4,d2
+		add.w	d4,d4
+		add.w	d4,d2
+		btst	#3,d3
+		bne.s	cgb_spr_bank1
+		move.w	(a3,d2.w),d2
+		bra.s	cgb_spr_pattern
+cgb_spr_bank1:
+		move.w	(a4,d2.w),d2
+cgb_spr_pattern:
 		beq.w	cgb_spr_next
-		move.w	d1,d6
-		sub.w	#8,d6
-		moveq.l	#0,d4
-cgb_spr_pix:
-		cmp.b	#8,d4
-		bhs.w	cgb_spr_next
-		move.w	d6,d5
-		add.w	d4,d5
-		bmi.w	cgb_spr_pixn
-		cmp.w	#160,d5
-		bhs.w	cgb_spr_pixn
-		moveq.l	#7,d0
-		sub.b	d4,d0
-		btst	#5,d3
-		beq.s	cgb_spr_col
-		move.b	d4,d0
-cgb_spr_col:
-		moveq.l	#0,d2
-		btst	d0,cgb_pat0
-		beq.s	cgb_spr_b1
-		moveq.l	#1,d2
-cgb_spr_b1:
-		btst	d0,cgb_pat1
-		beq.s	cgb_spr_vis
-		or.b	#2,d2
-cgb_spr_vis:
-		tst.b	d2
-		beq.w	cgb_spr_pixn
+		tst.b	cgb_sprites_found
+		bne.s	cgb_spr_decode
+		bsr.l	cgb_clear_sprite_row
 		lea	cgb_spr,a0
-		move.b	(a0,d5.w),d0
-		cmp.b	#$ff,d0
-		beq.s	cgb_spr_take
-		btst.b	#0,cgb_opri
-		beq.w	cgb_spr_pixn
-		lea	cgb_sprx,a1
-		move.b	(a1,d5.w),d0
-		cmp.b	d0,d1
-		bhs.w	cgb_spr_pixn
-cgb_spr_take:
+		st	cgb_sprites_found
+cgb_spr_decode:
+		lea	cgb_sprite_nibbles,a2
+		btst	#5,d3
+		bne.s	cgb_spr_flipped
+		bfextu	d2{16:4},d4
+		bfextu	d2{24:4},d5
+		bfextu	d2{20:4},d0
+		bfextu	d2{28:4},d1
+		bra.s	cgb_spr_pack
+cgb_spr_flipped:
+		lea	32(a2),a2
+		bfextu	d2{20:4},d4
+		bfextu	d2{28:4},d5
+		bfextu	d2{16:4},d0
+		bfextu	d2{24:4},d1
+cgb_spr_pack:
+		move.w	(a2,d5.w*2),d2
+		add.w	d2,d2
+		or.w	(a2,d4.w*2),d2
+		lsl.w	#8,d2
+		move.w	(a2,d1.w*2),d1
+		add.w	d1,d1
+		or.w	(a2,d0.w*2),d1
+		or.w	d1,d2
+		; Keep the behind-BG bit with the winning sprite colour.
 		move.b	d3,d0
+		and.b	#$80,d3
 		and.b	#7,d0
 		lsl.b	#2,d0
-		or.b	d2,d0
-		add.b	#32,d0
+		or.b	d0,d3
+		or.b	#32,d3
+		move.w	d6,d4
+		cmp.w	#160,d4
+		bls.s	cgb_spr_left
+		move.w	#160,d4
+cgb_spr_left:
+		move.w	d6,d5
+		subq.w	#8,d5
+		bpl.s	cgb_spr_pix
+		move.w	d5,d0
+		neg.w	d0
+		add.w	d0,d0
+		lsl.w	d0,d2
+		moveq.l	#0,d5
+cgb_spr_pix:
+		rol.w	#2,d2
+		moveq.l	#3,d0
+		and.w	d2,d0
+		beq.s	cgb_spr_pixn
+		cmp.b	#$ff,(a0,d5.w)
+		beq.s	cgb_spr_take
+		btst.b	#0,cgb_opri
+		beq.s	cgb_spr_pixn
+		cmp.b	(a1,d5.w),d6
+		bhs.s	cgb_spr_pixn
+cgb_spr_take:
+		or.b	d3,d0
 		move.b	d0,(a0,d5.w)
-		lea	cgb_sprpri,a0
-		move.b	d3,d0
-		and.b	#$80,d0
-		move.b	d0,(a0,d5.w)
-		lea	cgb_sprx,a0
-		move.b	d1,(a0,d5.w)
+		move.b	d6,(a1,d5.w)
 cgb_spr_pixn:
-		addq.b	#1,d4
-		bra.w	cgb_spr_pix
+		addq.w	#1,d5
+		cmp.w	d4,d5
+		blo.s	cgb_spr_pix
 cgb_spr_next:
 		dbra	d7,cgb_spr_one
-cgb_spr_rts:
+		tst.b	cgb_sprites_found
 		rts
 
 cgb_composite:
-		move.l	cgb_index,a0
-		move.w	cgb_y,d0
-		mulu.w	#160,d0
-		add.l	d0,a0
-		lea	cgb_bg,a1
+		move.l	cgb_row_dest,a0
 		lea	cgb_bgpri,a2
 		lea	cgb_spr,a3
-		lea	cgb_sprpri,a4
 		moveq.l	#160/4-1,d0
+		moveq.l	#0,d4
 cgb_comp_block:
-		cmp.l	#-1,(a3)
+		cmp.l	#-1,(a3,d4.w)
 		bne.s	cgb_comp_mixed
-		move.l	(a1)+,(a0)+
-		addq.l	#4,a2
-		addq.l	#4,a3
-		addq.l	#4,a4
+		addq.w	#4,d4
 		bra.s	cgb_comp_next
 cgb_comp_mixed:
 		moveq.l	#4-1,d3
 cgb_comp_pix:
-		move.b	(a3)+,d1
+		move.b	(a3,d4.w),d1
 		cmp.b	#$ff,d1
-		beq.w	cgb_comp_bg
+		beq.s	cgb_comp_step
 		btst	#0,cgb_lcdc
 		beq.w	cgb_comp_spr
-		move.b	(a2),d2
+		; This pixel still holds the background colour until it is composited.
+		move.b	(a0,d4.w),d2
 		and.b	#3,d2
 		beq.s	cgb_comp_spr
-		move.b	(a2),d2
-		btst	#7,d2
-		bne.s	cgb_comp_bg
-		move.b	(a4),d2
-		btst	#7,d2
-		bne.s	cgb_comp_bg
+		btst	#7,(a2,d4.w)
+		bne.s	cgb_comp_step
+		tst.b	d1
+		bmi.s	cgb_comp_step
 cgb_comp_spr:
-		move.b	d1,(a0)+
-		bra.s	cgb_comp_step
-cgb_comp_bg:
-		move.b	(a1),(a0)+
+		and.b	#$3f,d1
+		move.b	d1,(a0,d4.w)
 cgb_comp_step:
-		addq.l	#1,a1
-		addq.l	#1,a2
-		addq.l	#1,a4
+		addq.w	#1,d4
 		dbra	d3,cgb_comp_pix
 cgb_comp_next:
 		dbra	d0,cgb_comp_block
@@ -1269,13 +1239,13 @@ cgb_present:
 		cmp.b	#2,old_render
 		beq.l	cgb_present_win
 		bsr.l	cgb_build_os_pens
-		bsr.l	cgb_expand_os
-		bsr.l	cgb_load_os_pal
 		tst.l	output_cyber_status
 		bne.s	cgb_present_cyber
-		bsr.l	screen_draw_pl
-		rts
+		bsr.l	cgb_expand_os
+		bsr.l	cgb_load_os_pal
+		bra.l	screen_draw_pl
 cgb_present_cyber:
+		bsr.l	cgb_load_os_pal
 		tst.b	hz60_always
 		beq.s	cgb_cyber_go
 		bsr.l	hz60_pace
@@ -1301,6 +1271,17 @@ cgb_present_aga:
 cgb_present_win:
 		gfx_time_start
 		bsr.l	cgb_build_win_pens
+		tst.b	scaling_status
+		beq.s	cgb_win_pack
+		tst.l	game_scale_array
+		beq.s	cgb_win_pack
+		cmp.l	#320,wzonka_game_x
+		bne.s	cgb_win_pack
+		cmp.l	#144,wzonka_game_y
+		beq.s	cgb_win_double
+		cmp.l	#288,wzonka_game_y
+		beq.s	cgb_win_double
+cgb_win_pack:
 		bsr.l	cgb_pack_window
 		gfx_time_end gfx_prof_pens
 		tst.b	scaling_status
@@ -1313,6 +1294,11 @@ cgb_present_win:
 		beq.s	cgb_win_native
 cgb_win_scaled:
 		bsr.l	cgb_scale_window
+		bra.s	cgb_win_out
+cgb_win_double:
+		bsr.l	cgb_build_win_pairs
+		gfx_time_end gfx_prof_pens
+		bsr.l	cgb_scale_window_2x
 		bra.s	cgb_win_out
 cgb_win_native:
 		move.l	game_array,a2
@@ -1428,10 +1414,21 @@ cgb_aga_line:
 		mulu.w	#320,d0
 		add.l	d0,a0
 		move.l	a0,a1
-		moveq.l	#80-1,d0
-cgb_aga_clr:
-		clr.l	(a1)+
-		dbra	d0,cgb_aga_clr
+		; The converter overwrites the middle 20 bytes in each active plane.
+		moveq.l	#0,d1
+		moveq.l	#6-1,d0
+cgb_aga_clear_margins:
+		move.l	d1,(a1)
+		move.l	d1,4(a1)
+		move.l	d1,28(a1)
+		move.l	d1,32(a1)
+		move.l	d1,36(a1)
+		lea	40(a1),a1
+		dbra	d0,cgb_aga_clear_margins
+		moveq.l	#2*40/4-1,d0
+cgb_aga_clear_unused:
+		move.l	d1,(a1)+
+		dbra	d0,cgb_aga_clear_unused
 		add.l	#64/8,a0			;left edge. DMG keeps two extra bytes for scroll.
 		bsr.l	cgb_plot_planes
 		addq.w	#1,d7
@@ -1446,64 +1443,99 @@ cgb_line_ptr:
 		add.l	d0,a3
 		rts
 
-; Translate each index to two groups of byte lanes in ascending plane order.
+; Translate each index to byte lanes in ascending plane order, with a
+; pre-shifted copy for the first pixel of each pair.
 cgb_build_plane_lut:
 		lea	cgb_pen,a0
 		lea	cgb_nibble_pixels+16*4,a1
 		lea	cgb_plane_lut,a4
 		move.l	a4,a2
+		lea	cgb_plane_even_lut,a3
 		moveq.l	#64-1,d0
 cgb_plane_lut_next:
 		move.b	(a0)+,d1
 		bfextu	d1{28:4},d2
 		bfextu	d1{26:2},d1
-		move.l	(a1,d2.w*4),(a2)+
+		move.l	(a1,d2.w*4),d2
+		move.l	d2,(a2)+
 		move.l	(a1,d1.w*4),d1
 		swap	d1
 		move.l	d1,(a2)+
+		add.l	d2,d2
+		add.l	d1,d1
+		move.l	d2,(a3)+
+		move.l	d1,(a3)+
 		dbra	d0,cgb_plane_lut_next
+		lea	cgb_plane_even_lut,a2
 		rts
 
-; a0 = first byte of plane 0. a3 = index row. a4 = plane LUT.
-cgb_plot_planes:
-		move.l	a0,d5
-		lea	cgb_plane_ptr,a1
-		moveq.l	#0,d0
-cgb_plot_setup:
-		move.l	d5,(a1)+
-		add.l	cgb_plane_bytes,d5
-		addq.b	#1,d0
-		cmp.b	cgb_draw_depth,d0
-		blo.s	cgb_plot_setup
-		moveq.l	#20-1,d6
-			moveq.l	#0,d1
-cgb_plot_byte:
-			moveq.l	#0,d2
-			moveq.l	#0,d3
-			moveq.l	#7,d0
-cgb_plane_bit:
-			add.l	d2,d2
-			add.l	d3,d3
+cgb_pack_plane_pair:	MACRO
+		lsl.l	#2,d2
+		lsl.l	#2,d3
 		move.b	(a3)+,d1
-			or.l	(a4,d1.w*8),d2
-			or.l	4(a4,d1.w*8),d3
-			dbra	d0,cgb_plane_bit
-			lea	cgb_pbytes,a0
-			move.l	d2,(a0)
-			move.w	d3,4(a0)
-			lea	cgb_plane_ptr,a1
-		moveq.l	#0,d4
-cgb_plot_store:
-		cmp.b	cgb_draw_depth,d4
-		bhs.s	cgb_plot_stored
-		move.l	(a1,d4.w*4),a2
-		move.b	(a0)+,(a2)
-		addq.l	#1,(a1,d4.w*4)
-		addq.b	#1,d4
-		bra.w	cgb_plot_store
-cgb_plot_stored:
+		or.l	(a2,d1.w*8),d2
+		or.l	4(a2,d1.w*8),d3
+		move.b	(a3)+,d1
+		or.l	(a4,d1.w*8),d2
+		or.l	4(a4,d1.w*8),d3
+		ENDM
+
+; a0 = first byte of plane 0. a3 = index row. a2/a4 = plane LUTs.
+cgb_plot_planes:
+		move.l	cgb_plane_bytes,d4
+		moveq.l	#0,d5
+		move.b	cgb_draw_depth,d5
+		move.l	d5,d0
+		subq.l	#1,d0
+		mulu.l	d4,d0
+		lea	(a0,d0.l),a5
+		moveq.l	#20-1,d6
+		moveq.l	#0,d1
+cgb_plot_byte:
+		move.b	(a3)+,d1
+		move.l	(a2,d1.w*8),d2
+		move.l	4(a2,d1.w*8),d3
+		move.b	(a3)+,d1
+		or.l	(a4,d1.w*8),d2
+		or.l	4(a4,d1.w*8),d3
+		cgb_pack_plane_pair
+		cgb_pack_plane_pair
+		cgb_pack_plane_pair
+		; Enter at the highest active plane and write back toward plane 0.
+		move.l	a5,a1
+		addq.l	#1,a5
+		cmp.b	#5,d5
+		blo.s	cgb_plot_shallow
+		beq.s	cgb_store_plane4
+		move.b	d3,(a1)
+		sub.l	d4,a1
+cgb_store_plane4:
+		bfextu	d3{16:8},d0
+		move.b	d0,(a1)
+		sub.l	d4,a1
+cgb_store_plane3:
+		move.b	d2,(a1)
+		sub.l	d4,a1
+cgb_store_plane2:
+		bfextu	d2{16:8},d0
+		move.b	d0,(a1)
+		sub.l	d4,a1
+cgb_store_plane1:
+		bfextu	d2{8:8},d0
+		move.b	d0,(a1)
+		sub.l	d4,a1
+cgb_store_plane0:
+		bfextu	d2{0:8},d0
+		move.b	d0,(a1)
 		dbra	d6,cgb_plot_byte
 		rts
+cgb_plot_shallow:
+		cmp.b	#3,d5
+		bhi.s	cgb_store_plane3
+		beq.s	cgb_store_plane2
+		cmp.b	#2,d5
+		beq.s	cgb_store_plane1
+		bra.s	cgb_store_plane0
 
 cgb_build_os_pens:
 		moveq.l	#32,d0
@@ -1947,6 +1979,56 @@ cgb_rel_next:
 cgb_rel_rts:
 		rts
 
+; Each CGB index maps directly to two copies of its current Workbench pen.
+cgb_build_win_pairs:
+		lea	cgb_win_pen,a0
+		move.l	window_scale_table,a1
+		moveq.l	#64-1,d0
+cgb_build_win_pair:
+		move.b	(a0),d1
+		lsl.w	#8,d1
+		move.b	(a0)+,d1
+		move.w	d1,(a1)+
+		dbra	d0,cgb_build_win_pair
+		rts
+
+cgb_scale_double_pixel: MACRO
+		move.b	(a0)+,d0
+		move.w	(a3,d0.w*2),(a1)+
+		ENDM
+
+cgb_scale_window_2x:
+		gfx_time_start
+		move.l	cgb_index,a0
+		move.l	game_scale_array,a1
+		move.l	window_scale_table,a3
+		move.l	wzonka_game_y,d3
+		move.w	#144-1,d5
+		moveq.l	#0,d0
+cgb_scale_2x_row:
+		moveq.l	#160/8-1,d6
+cgb_scale_2x_block:
+		cgb_scale_double_pixel
+		cgb_scale_double_pixel
+		cgb_scale_double_pixel
+		cgb_scale_double_pixel
+		cgb_scale_double_pixel
+		cgb_scale_double_pixel
+		cgb_scale_double_pixel
+		cgb_scale_double_pixel
+		dbra	d6,cgb_scale_2x_block
+		cmp.w	#288,d3
+		bne.s	cgb_scale_2x_next
+		lea	-320(a1),a2
+		moveq.l	#320/16-1,d6
+cgb_scale_2x_copy:
+		copy_window_16 a2
+		dbra	d6,cgb_scale_2x_copy
+cgb_scale_2x_next:
+		dbra	d5,cgb_scale_2x_row
+		move.l	#320,d2
+		bra.w	cgb_scale_done
+
 cgb_scale_window:
 		move.l	wzonka_game_x,d2
 		move.l	wzonka_game_y,d3
@@ -2319,24 +2401,38 @@ cgb_snap_out:
 		bne.s	cgb_snap_out
 		rts
 
+; a0 = optional trailer, d1 = remaining bytes. Return 0 (DMG), 1 (CGB),
+; or -1 for an invalid trailer.
+cgb_snapshot_mode:
+		moveq.l	#0,d0
+		tst.l	d1
+		beq.s	cgb_snapshot_mode_rts
+		cmp.l	#4,d1
+		blo.s	cgb_snapshot_mode_bad
+		cmp.l	#$43474231,(a0)		;"CGB1"
+		bne.s	cgb_snapshot_mode_bad
+		move.l	a0,d0
+		and.l	#1,d0			;optional pad after the first ten bytes
+		add.l	#16+8192+CGB_WRAM_BYTES+128,d0
+		cmp.l	d0,d1
+		blo.s	cgb_snapshot_mode_bad
+		tst.b	4(a0)
+		beq.s	cgb_snapshot_mode_bad
+		moveq.l	#1,d0
+cgb_snapshot_mode_rts:
+		rts
+cgb_snapshot_mode_bad:
+		moveq.l	#-1,d0
+		rts
+
+; The loader already validated the trailer and selected the guest mode.
 cgb_snapshot_load:
-		move.l	snapshot_size,d0
-		sub.l	a0,d0
-		add.l	snapshot_area,d0
-		cmp.l	#4,d0
-		blo.w	cgb_snap_none
-		cmp.b	#'C',(a0)
-		bne.w	cgb_snap_none
-		cmp.b	#'G',1(a0)
-		bne.w	cgb_snap_none
-		cmp.b	#'B',2(a0)
-		bne.w	cgb_snap_none
-		cmp.b	#'1',3(a0)
-		bne.w	cgb_snap_none
-		cmp.l	#16+8192+CGB_WRAM_BYTES+128,d0
-		blo.w	cgb_snap_none
-		addq.l	#4,a0
-		move.b	(a0)+,cgb_hardware
+		clr.b	cgb_fast
+		clr.l	cgb_dma_stall
+		st	cgb_win_dirty
+		tst.b	cgb_hardware
+		beq.w	cgb_snap_dmg
+		addq.l	#5,a0
 		move.l	gb_memory,a1
 		move.b	(a0)+,$ff4d(a1)
 		move.b	(a0)+,cgb_vbk
@@ -2359,44 +2455,12 @@ cgb_snapshot_load:
 		lea	cgb_bg_pal,a1
 		move.l	#128/4,d0
 		bsr.l	cgb_snap_in
-		bra.w	cgb_snap_flags
-cgb_snap_none:
-		tst.b	cgb_hardware
-		beq.w	cgb_snap_load_rts
-		move.l	cgb_vram,a0
-		move.l	#8192/4,d0
-		bsr.l	cgb_zero
-		move.l	cgb_wram,a0
-		move.l	#CGB_WRAM_BYTES/4,d0
-		bsr.l	cgb_zero
-		lea	cgb_bg_pal,a0
-		move.l	#128/4,d0
-		moveq.l	#-1,d1
-		bsr.l	cgb_fill
+		move.l	gb_memory,a1
+		tst.b	$ff4d(a1)
+		smi	cgb_fast
+		rts
+cgb_snap_dmg:
 		clr.b	cgb_hdma_on
-		move.l	gb_memory,a1
-		move.b	$ff4f(a1),d0
-		and.b	#1,d0
-		move.b	d0,cgb_vbk
-		move.b	$ff70(a1),d0
-		and.b	#7,d0
-		bne.s	cgb_snap_bank
-		moveq.l	#1,d0
-cgb_snap_bank:
-		move.b	d0,cgb_wram_bank
-		move.b	$ff6c(a1),cgb_opri
-		bsr.l	cgb_echo
-cgb_snap_flags:
-		move.l	gb_memory,a1
-		move.b	$ff4d(a1),d0
-		clr.b	cgb_fast
-		tst.b	d0
-		bpl.s	cgb_snap_slow
-		st	cgb_fast
-cgb_snap_slow:
-		clr.l	cgb_dma_stall
-		st	cgb_win_dirty
-cgb_snap_load_rts:
 		rts
 
 cgb_snap_in:
@@ -2421,9 +2485,6 @@ cgb_hdma_left:	dc.b	0
 cgb_depth:	dc.b	4
 cgb_draw_depth:	dc.b	4
 cgb_lcdc:	dc.b	0
-cgb_lcdc_win:	dc.b	0
-cgb_tile:	dc.b	0
-cgb_attr:	dc.b	0
 cgb_white_frame:dc.b	0
 cgb_win_dirty:	dc.b	-1
 cgb_win_depth:	dc.b	0
@@ -2433,12 +2494,9 @@ cgb_sys_open_flag:dc.b	0
 cgb_hdma_src:	dc.w	0
 cgb_hdma_dst:	dc.w	$8000
 cgb_win_line:	dc.w	0
-cgb_x:		dc.w	0
 cgb_y:		dc.w	0
-cgb_col:	dc.w	0
-cgb_skip:	dc.w	0
-cgb_px:		dc.w	0
-cgb_py:		dc.w	0
+cgb_win_x:	dc.w	160
+cgb_tile_row:	dc.w	0
 cgb_stride:	dc.w	20
 cgb_yoff:	dc.w	0
 cgb_xoff:	dc.w	0
@@ -2447,8 +2505,8 @@ cgb_pen_used:	dc.w	0
 cgb_near_pen:	dc.w	0
 cgb_apu_div:	dc.w	0
 cgb_win_retired_count:dc.w 0
-cgb_pat0:	dc.b	0
-cgb_pat1:	dc.b	0
+cgb_sprite_height:dc.w	0
+cgb_sprites_found:dc.b	0
 		even
 cgb_plane_bytes:dc.l	0
 cgb_dma_stall:	dc.l	0
@@ -2457,6 +2515,8 @@ cgb_emit_pal:	dc.l	0
 cgb_cm:		dc.l	0
 cgb_mem:	dc.l	0
 cgb_index:	dc.l	0
+cgb_tile_lut:	dc.l	0
+cgb_row_dest:	dc.l	0
 cgb_vram:	dc.l	0
 cgb_wram:	dc.l	0
 cgb_snap:	dc.l	0
@@ -2469,13 +2529,10 @@ cgb_win_pen:	ds.b	64
 cgb_win_full:	ds.w	64
 cgb_win_rgb:	ds.w	64
 cgb_win_retired:	ds.w	64
-cgb_bg:		ds.b	160
 cgb_bgpri:	ds.b	160
 cgb_spr:	ds.b	160
-cgb_sprpri:	ds.b	160
 cgb_sprx:	ds.b	160
 		even
 cgb_plane_lut:	ds.l	64*2
-cgb_pbytes:	ds.b	8
-cgb_plane_ptr:	ds.l	8
+cgb_plane_even_lut:	ds.l	64*2
 		even

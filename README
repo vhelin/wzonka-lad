@@ -21,9 +21,10 @@ I take no responsibility for anything.
 
 2. CHANGELOG (RECENT)
 
-v1.13.00 (01-Dec-2026):
+v1.20.00 (02-Dec-2026):
 
-* Added experimental support for Gameboy Color ROMs.
+* Added experimental support for Gameboy Color ROMs ("CGB support"
+  checkbox under Misc preferences).
 * Misc settings has a "60Hz always" checkbox. The game runs at 60 fps
   and the newest finished frame is shown on the vertical blank. A 50Hz
   screen shows five pictures for every six emulated frames. A 60Hz

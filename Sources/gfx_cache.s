@@ -4,31 +4,52 @@ aga_sprite_shadow_size = 2*144*112
 aga_bg_cache_buffer = 19*5*64
 aga_bg_cache_size = 4+2*aga_bg_cache_buffer
 aga_layer_slot = 8+160+40*32
+screen_bg_cache_slot = 24+19*4*64
+aga_win_cache_sprite = 4+19*2*64
+aga_win_cache_slot = 3*aga_win_cache_sprite
 
 gfx_cache_open:
+		bsr.l	cgb_present_cache_reset
+		bsr.l	window_rtg_invalidate
 		clr.b	aga_cache_unavailable
 		tst.b	cache_graphics
-		beq.s	gfx_cache_open_done
+		beq.w	gfx_cache_open_done
 		tst.b	cgb_hardware
-		bne.s	gfx_cache_open_cgb
+		bne.w	gfx_cache_open_cgb
 		tst.b	old_render
-		bne.s	gfx_cache_open_done
+		bne.s	gfx_cache_open_planar
 		lea	aga_sprite_cache,a0
 		move.l	#aga_sprite_cache_size,d0
 		tst.b	old_refresh
 		bne.s	gfx_cache_open_frame
-		bsr.s	gfx_cache_alloc
-		beq.s	gfx_cache_open_done
+		bsr.w	gfx_cache_alloc
+		beq.w	gfx_cache_open_done
 		lea	aga_sprite_shadow,a0
 		move.l	#aga_sprite_shadow_size,d0
-		bra.s	gfx_cache_alloc
+		bra.w	gfx_cache_alloc
 gfx_cache_open_frame:
 		lea	aga_bg_cache,a0
 		move.l	#aga_bg_cache_size,d0
-		bsr.s	gfx_cache_alloc
-		beq.s	gfx_cache_open_done
+		bsr.w	gfx_cache_alloc
 		lea	aga_layer_cache,a0
 		move.l	#2*aga_layer_slot,d0
+		bsr.w	gfx_cache_alloc
+		lea	aga_win_cache,a0
+		move.l	#2*aga_win_cache_slot,d0
+		bra.s	gfx_cache_alloc
+gfx_cache_open_planar:
+		cmp.b	#1,old_render
+		bne.s	gfx_cache_open_done
+		tst.l	output_cyber_status
+		bne.s	gfx_cache_open_rtg
+		tst.b	old_refresh
+		beq.s	gfx_cache_open_done
+		lea	screen_bg_cache,a0
+		move.l	#2*screen_bg_cache_slot,d0
+		bra.s	gfx_cache_alloc
+gfx_cache_open_rtg:
+		lea	window_rtg_cache,a0
+		move.l	#window_rtg_cache_size,d0
 		bra.s	gfx_cache_alloc
 gfx_cache_open_cgb:
 		lea	cgb_pair_lut,a0
@@ -40,6 +61,10 @@ gfx_cache_open_cgb:
 		beq.s	gfx_cache_alloc
 		tst.l	output_cyber_status
 		bne.s	gfx_cache_cgb_rtg
+		lea	cgb_os_history,a0
+		move.l	#2*160*144,d0
+		bsr.s	gfx_cache_alloc
+		lea	cgb_pair_lut,a0
 		move.l	#64*256*8,d0
 		bra.s	gfx_cache_alloc
 gfx_cache_cgb_rtg:
@@ -51,28 +76,41 @@ gfx_cache_alloc:
 		jsr	AllocVec(a6)
 		move.l	(sp)+,a0
 		move.l	d0,(a0)
-		seq	aga_cache_unavailable
 		tst.l	d0
+		bne.s	gfx_cache_open_done
+		st	aga_cache_unavailable
 gfx_cache_open_done:
 		rts
 
 gfx_cache_close:
 		move.l	cgb_pair_lut,d0
-		bsr.s	gfx_cache_free
+		bsr.w	gfx_cache_free
 		clr.l	cgb_pair_lut
 		clr.b	cgb_pair_format
 		move.l	aga_sprite_cache,d0
-		bsr.s	gfx_cache_free
+		bsr.w	gfx_cache_free
 		clr.l	aga_sprite_cache
 		move.l	aga_bg_cache,d0
-		bsr.s	gfx_cache_free
+		bsr.w	gfx_cache_free
 		clr.l	aga_bg_cache
 		move.l	aga_sprite_shadow,d0
-		bsr.s	gfx_cache_free
+		bsr.w	gfx_cache_free
 		clr.l	aga_sprite_shadow
 		move.l	aga_layer_cache,d0
-		bsr.s	gfx_cache_free
+		bsr.w	gfx_cache_free
 		clr.l	aga_layer_cache
+		move.l	screen_bg_cache,d0
+		bsr.w	gfx_cache_free
+		clr.l	screen_bg_cache
+		move.l	aga_win_cache,d0
+		bsr.w	gfx_cache_free
+		clr.l	aga_win_cache
+		move.l	window_rtg_cache,d0
+		bsr.w	gfx_cache_free
+		clr.l	window_rtg_cache
+		move.l	cgb_os_history,d0
+		bsr.w	gfx_cache_free
+		clr.l	cgb_os_history
 		clr.l	aga_bg_motion
 		clr.l	aga_bg_motion+4
 		rts
@@ -89,6 +127,9 @@ gfx_cache_free_done:
 ; Keep the legacy dirty flags: a row without a known mask gets a full clear.
 gfx_cache_invalidate:
 		movem.l	d0/a0,-(sp)
+		bsr.w	screen_bg_cache_invalidate
+		bsr.w	aga_win_cache_invalidate
+		bsr.l	window_rtg_invalidate
 		clr.l	aga_bg_motion
 		clr.l	aga_bg_motion+4
 		move.l	aga_layer_cache,d0
@@ -113,6 +154,40 @@ gfx_cache_clear_masks:
 gfx_cache_invalidated:
 		movem.l	(sp)+,d0/a0
 		rts
+
+screen_bg_cache_invalidate:
+		tst.l	screen_bg_cache
+		beq.s	screen_bg_cache_invalid
+		move.l	a0,-(sp)
+		move.l	screen_bg_cache,a0
+		clr.l	(a0)
+		clr.l	screen_bg_cache_slot(a0)
+		move.l	(sp)+,a0
+screen_bg_cache_invalid:
+		rts
+
+aga_win_cache_invalidate:
+		move.l	aga_win_cache,d0
+		beq.s	aga_win_cache_invalid
+		move.l	d0,a0
+		clr.l	(a0)
+		clr.l	aga_win_cache_sprite(a0)
+		clr.l	2*aga_win_cache_sprite(a0)
+		clr.l	3*aga_win_cache_sprite(a0)
+		clr.l	4*aga_win_cache_sprite(a0)
+		clr.l	5*aga_win_cache_sprite(a0)
+aga_win_cache_invalid:
+		rts
+
+		cnop	0,4
+screen_bg_cache:	dc.l	0
+screen_bg_cache_band:	dc.l	0
+screen_bg_cache_next:	dc.l	0
+aga_win_cache:		dc.l	0
+aga_win_cache_next:	dc.l	0
+aga_win_cache_block_next: dc.l	0
+aga_win_cache_cold:	dc.b	0
+		even
 
 ; Return Z on a hit. Each buffer keeps its own exact sprite inputs.
 aga_layer_check:

@@ -468,12 +468,18 @@ sspr_aga_begin:	move.l	gb_memory,a0
 		move.l	gb_scanlines,d4
 		add.b	#16,d4			;ly + 16.
 		move.l	sprite_y,d5
+		gfx_aga_part_start
+		bsr.w	spr_line_lookup
+		tst.w	d2
+		bmi.s	sspr_aga_live_pick
+		bsr.w	spr_line_copy
+		bra.s	sspr_aga_picked
+sspr_aga_live_pick:
 		move.w	d4,d6
 		sub.w	d5,d6			;first OAM Y that covers this line.
 		lea	spr_pick,a6
 		moveq.l	#0,d2
 		moveq.l	#40-1,d0
-		gfx_aga_part_start
 sspr_aga_pick:	move.l	(a0)+,d1			;y, x, tile, flags.
 		move.l	d1,d3
 		rol.l	#8,d3			;Y in the low byte.

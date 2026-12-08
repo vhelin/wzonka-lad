@@ -21,7 +21,7 @@ I take no responsibility for anything.
 
 2. CHANGELOG (RECENT)
 
-v1.21.00 (03-Dec-2026):
+v1.21.00 (06-Dec-2026):
 
 * CGB OS Screen and CyberGraphX reuse the pen mapping and RGB palette
   when the game palette is unchanged. DMG CyberGraphX screens decode
@@ -35,3 +35,18 @@ v1.21.00 (03-Dec-2026):
   Chip RAM instead of individual bytes. DMG scrolling is unchanged.
 * Non-AGA DMG sprites merge each affected bitmap word in a register,
   halving bitmap reads and writes for compositing in Full and x/153.
+* Cache Graphics now reuses Full GFX sprite selections while OAM is
+  stable, without limiting the number of sprites. In x/153 it reuses
+  clean native DMG background blocks and AGA Window sprite data.
+* Native CGB Screen redraws changed 16-pixel blocks on each bitmap.
+  DMG CyberGraphX reuses unchanged decoded rows when the capture
+  origin is stable and bypasses the cache while it moves. Uploads are
+  still full-frame. Both caches use Fast RAM and fall back if unavailable.
+* CGB AGA Full records only palette colors that change during a frame.
+  Both CGB AGA refresh modes clear unused planes and borders only when
+  a bitmap needs initialization, avoiding 28,800 Chip RAM write bytes
+  per subsequent frame. CGB OS Screen skips unchanged palette uploads.
+* Non-AGA DMG Full skips fine-scroll work on byte-aligned backgrounds.
+  Scalable Window caches exact CGB resize maps and, with Cache Graphics,
+  combines DMG readback and scaling without a full intermediate image.
+  Actual speed gains depend on the scene, output mode, and hardware.

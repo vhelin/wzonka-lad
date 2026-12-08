@@ -193,7 +193,11 @@ scan_draw_bg:	move.l	d6,d0				;d0 = lcd control byte.
 		move.l	tile_adder,d7
 		move.l	d7,a6
 
-load_scn_data:	move.l	a6,d1
+		tst.w	d5
+		beq.w	load_scn_aligned
+
+scan_pack_bg_four: MACRO
+		move.l	a6,d1
 		add.b	(a1,d3.l),d1
 		addq.b	#1,d3
 		lsl.w	#4,d1
@@ -236,6 +240,9 @@ load_scn_data:	move.l	a6,d1
 		lsr.w	#8,d7
 		move.b	d7,d2				;d2 = l.B, lm.B, rm.B, r.B.
 							;     (p0).
+		ENDM
+
+load_scn_data:	scan_pack_bg_four
 		lsl.l	d5,d1
 		lsl.l	d5,d2				;both planes shifted.
 
@@ -256,6 +263,13 @@ load_scn_data:	move.l	a6,d1
 		move.l	d2,(a0)+
 
 		dbra	d0,load_scn_data
+		rts
+
+load_scn_aligned:
+		scan_pack_bg_four
+		move.l	d1,(a3)+
+		move.l	d2,(a0)+
+		dbra	d0,load_scn_aligned
 
 scan_draw_bgy:	rts					;exit background drawing.
 
@@ -290,6 +304,12 @@ sspr_pick:	move.l	gb_memory,a0
 		move.l	gb_scanlines,d4
 		add.l	#16,d4			;ly + 16.
 		move.l	sprite_y,d5
+		bsr.w	spr_line_lookup
+		tst.w	d2
+		bmi.s	sspr_live_pick
+		bsr.w	spr_line_copy
+		bra.s	sspr_picked
+sspr_live_pick:
 		move.w	d4,d6
 		sub.w	d5,d6			;first OAM Y covering this line.
 		lea	spr_pick,a6

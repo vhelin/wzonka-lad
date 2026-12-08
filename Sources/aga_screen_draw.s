@@ -351,16 +351,16 @@ screen_aga_bg_cache_bypass:
 aga_bg_compare_tile: MACRO
 		move.l	(\1),d3
 		cmp.l	\2(a0),d3
-		bne.w	screen_aga_bg_cache_miss
+		bne.w	\3
 		move.l	4(\1),d3
 		cmp.l	\2+4(a0),d3
-		bne.w	screen_aga_bg_cache_miss
+		bne.w	\3
 		move.l	8(\1),d3
 		cmp.l	\2+8(a0),d3
-		bne.w	screen_aga_bg_cache_miss
+		bne.w	\3
 		move.l	12(\1),d3
 		cmp.l	\2+12(a0),d3
-		bne.w	screen_aga_bg_cache_miss
+		bne.w	\3
 		ENDM
 
 aga_bg_save_tile: MACRO
@@ -376,10 +376,10 @@ screen_aga_bg_cache_block:
 		add.l	#64,aga_bg_cache_next
 		tst.b	aga_bg_cache_cold
 		bne.w	screen_aga_bg_cache_save
-		aga_bg_compare_tile a3,0
-		aga_bg_compare_tile a4,16
-		aga_bg_compare_tile a5,32
-		aga_bg_compare_tile a6,48
+		aga_bg_compare_tile a3,0,screen_aga_bg_cache_miss
+		aga_bg_compare_tile a4,16,screen_aga_bg_cache_miss
+		aga_bg_compare_tile a5,32,screen_aga_bg_cache_miss
+		aga_bg_compare_tile a6,48,screen_aga_bg_cache_miss
 		move.l	(sp)+,a0
 		moveq.l	#0,d3
 		rts
@@ -849,6 +849,7 @@ no_empty_sprs:	move.l	#144,d0
 		lsr.b	#3,d0				;d0 = dy/8.
 		move.l	aga_spr_inactive_pointer,a2	;a2 = pointer to the sprite
 							;pointers.
+		bsr.w	aga_win_cache_begin
 ;««««««««««««««««««««««««««««««««««««««««««««««»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»
 ;		copy data to sprites
 ;		INPUT:
@@ -862,6 +863,7 @@ no_empty_sprs:	move.l	#144,d0
 		cnop	0,4
 aga_window_fill:move.l	(a2)+,a6
 		movem.l	d0/d6/a0/a2,-(SP)
+		bsr.w	aga_win_cache_start_sprite
 		add.l	#16,a6				;skip the control words.
 
 aga_win_data_cp:moveq.l	#2-1,d7
@@ -906,12 +908,18 @@ aga_win_pack_row: MACRO
 		move.l	d5,\1
 		ENDM
 
+		tst.l	aga_win_cache_block_next
+		beq.s	aga_win_draw_payload
+		bsr.w	aga_win_cache_block
+		beq.w	aga_win_skip_payload
+aga_win_draw_payload:
 		moveq.l	#8/2-1,d6
 aga_win_data_mv: aga_win_pack_row (a6),8(a6)
 		aga_win_pack_row 16(a6),24(a6)
 		add.l	#2*16,a6
 		dbra	d6,aga_win_data_mv
 		sub.l	#16*8-4,a6			;next x.
+aga_win_data_next:
 		dbra	d7,aga_win_data_do
 		add.l	#16*8-8,a6			;next y column.
 		add.l	#32-4-4,a0			;             .
@@ -919,6 +927,64 @@ aga_win_data_mv: aga_win_pack_row (a6),8(a6)
 		movem.l	(SP)+,d0/d6/a0/a2
 		addq.l	#8,a0
 		dbra	d6,aga_window_fill		;next sprite.
+		rts
+aga_win_skip_payload:
+		addq.l	#4,a6
+		bra.s	aga_win_data_next
+
+; WY only moves the sprite; the existing packer always fills 19 bands.
+; Control words are written above even when their DMA payload is unchanged.
+aga_win_cache_begin:
+		move.l	aga_win_cache,d1
+		beq.s	aga_win_cache_selected
+		cmpa.l	#aga_spr_Ia,a2
+		beq.s	aga_win_cache_selected
+		cmpa.l	#aga_spr_Ib,a2
+		bne.s	aga_win_cache_unknown
+		add.l	#aga_win_cache_slot,d1
+aga_win_cache_selected:
+		move.l	d1,aga_win_cache_next
+		rts
+aga_win_cache_unknown:
+		movem.l	d0/a0,-(sp)
+		bsr.w	aga_win_cache_invalidate
+		movem.l	(sp)+,d0/a0
+		moveq.l	#0,d1
+		bra.s	aga_win_cache_selected
+
+aga_win_cache_start_sprite:
+		clr.l	aga_win_cache_block_next
+		move.l	aga_win_cache_next,d1
+		beq.s	aga_win_cache_sprite_done
+		add.l	#aga_win_cache_sprite,aga_win_cache_next
+		move.l	d1,a3
+		cmpa.l	(a3),a6
+		sne	aga_win_cache_cold
+		move.l	a6,(a3)+
+		move.l	a3,aga_win_cache_block_next
+aga_win_cache_sprite_done:
+		rts
+
+aga_win_cache_block:
+		move.l	a0,-(sp)
+		move.l	aga_win_cache_block_next,a0
+		add.l	#64,aga_win_cache_block_next
+		tst.b	aga_win_cache_cold
+		bne.w	aga_win_cache_save
+		aga_bg_compare_tile a2,0,aga_win_cache_save
+		aga_bg_compare_tile a3,16,aga_win_cache_save
+		aga_bg_compare_tile a4,32,aga_win_cache_save
+		aga_bg_compare_tile a5,48,aga_win_cache_save
+		move.l	(sp)+,a0
+		moveq.l	#0,d3
+		rts
+aga_win_cache_save:
+		aga_bg_save_tile a2,0
+		aga_bg_save_tile a3,16
+		aga_bg_save_tile a4,32
+		aga_bg_save_tile a5,48
+		move.l	(sp)+,a0
+		moveq.l	#1,d3
 		rts
 
 ;««««««««««««««««««««««««««««««««««««««««««««««»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»

@@ -2797,6 +2797,7 @@ vbr_obtained:	move.l	vbr_pointer,a0			;from memory with love.
 
 no_aga_init:	bsr.l	hz60_measure
 		bsr.w	gfx_cache_open
+		bsr.l	spr_line_cache_open
 		move.l	aga_sprs_cxII,aga_sprs_inactive_x
 		move.l	aga_sprs_cII,aga_sprs_inactive	;this one is universally
 							;used.
@@ -2824,6 +2825,7 @@ back_to_menu:	bsr.w	turn_ahi_off			;turn off the sounds.
 		bsr.w	gfx_profile_report
 		ENDC
 		bsr.w	gfx_cache_close
+		bsr.l	spr_line_cache_close
 
 		lea	status_paused_txt,a5
 		tst.b	aga_cache_unavailable
@@ -4556,6 +4558,7 @@ close_graphics:	bsr.b	close_and_free_aga
 
 close_and_free_aga:
 		bsr.w	gfx_cache_close
+		bsr.l	spr_line_cache_close
 		lea	list_aga,a5
 		bsr.w	free_vectors			;free the allocated memory.
 		rts
@@ -15555,7 +15558,7 @@ version_data:	dc.b	"$VER: Wzonka-Lad 1.21.00"
 		ELSE
 		dc.b	"e"
 		ENDIF
-		dc.b	" (03.12.2026)",0
+		dc.b	" (06.12.2026)",0
 		even
 
 ;���������������������������������������������������������������������������������������

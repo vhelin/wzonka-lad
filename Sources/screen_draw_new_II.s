@@ -139,6 +139,7 @@ blank_keep_sprite_list:
 screen_empty:	tst.b	old_render			;aga?
 		beq.s	aga_empty			;yes.
 
+		bsr.w	screen_bg_cache_invalidate
 		move.l	bitmap_spc,a0
 		move.l	bitmap_bg,a1
 
@@ -377,7 +378,7 @@ do_conversion_table_copy_x:
 
 screen_draw_bg:	move.l	d7,d0				;d0 = lcd control byte.
 		btst	#0,d0				;background display?
-		beq.w	no_upd_col			;no. quit.
+		beq.w	screen_bg_cache_invalidate	;OBJ can still write the old BG.
 
 		move.l	a2,a1
 		add.l	#$ff42,a1			;a1 = lcd control.
@@ -432,6 +433,7 @@ screen_draw_bg:	move.l	d7,d0				;d0 = lcd control byte.
 		move.l	bitmap_bg,a0			;a0 = p0.
 		add.l	#(192/8)*16,a0			;output position fix.
 		lea	4224(a0),a3			;a3 = p1.
+		bsr.w	screen_bg_cache_begin
 
 ;««««««««««««««««««««««««««««««««««««««««««««««»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»
 ;		copy 21 tiles and the left margin, eight rows at a time
@@ -529,6 +531,11 @@ screen_bg_group:	screen_bg_tile a4
 		screen_bg_tile a5
 		screen_bg_tile a6
 		screen_bg_tile a2
+		tst.l	screen_bg_cache_next
+		beq.s	screen_bg_group_draw
+		bsr.w	screen_bg_cache_block
+		beq.w	screen_bg_group_skip
+screen_bg_group_draw:
 		moveq.l	#4-1,d0
 screen_bg_four:	screen_bg_pack_four (a0),(a3)
 		screen_bg_pack_four 24(a0),24(a3)
@@ -537,6 +544,7 @@ screen_bg_four:	screen_bg_pack_four (a0),(a3)
 		dbra	d0,screen_bg_four
 		lea	-188(a0),a0
 		lea	-188(a3),a3
+screen_bg_group_next:
 		move.l	d7,a2
 		dbra	d2,screen_bg_group
 
@@ -550,6 +558,7 @@ screen_bg_tail:	screen_bg_pack_tail (a0),(a3)
 		lea	48(a0),a0
 		dbra	d0,screen_bg_tail
 
+		addq.l	#1,screen_bg_cache_band
 		movem.l	(sp)+,d0/d2-d3/a0/a3
 		lea	192(a0),a0
 		lea	192(a3),a3
@@ -559,8 +568,191 @@ screen_bg_tail:	screen_bg_pack_tail (a0),(a3)
 		bne.s	screen_bg_next
 		lea	-1024(a1),a1
 screen_bg_next:	dbra	d0,screen_bg_band
+		tst.l	screen_bg_cache_next
+		bne.w	screen_bg_mark_objects
 
 xit_cdata:	rts
+screen_bg_group_skip:
+		addq.l	#4,a0
+		addq.l	#4,a3
+		bra.w	screen_bg_group_next
+
+; Only the four aligned middle blocks belong to the cache. Each bitmap
+; has its own tile bytes and a four-bit dirty mask for each eight-row band.
+screen_bg_cache_begin:
+		clr.l	screen_bg_cache_next
+		clr.l	screen_bg_cache_band
+		bsr.s	screen_bg_cache_select
+		beq.s	screen_bg_cache_begin_done
+		cmp.l	(a4),d4
+		beq.s	screen_bg_cache_ready
+		move.l	d4,(a4)
+		moveq.l	#-1,d0
+		move.l	d0,4(a4)
+		move.l	d0,8(a4)
+		move.l	d0,12(a4)
+		move.l	d0,16(a4)
+		move.l	d0,20(a4)
+screen_bg_cache_ready:
+		lea	4(a4),a5
+		move.l	a5,screen_bg_cache_band
+		lea	20(a5),a5
+		move.l	a5,screen_bg_cache_next
+screen_bg_cache_begin_done:
+		rts
+
+; Z means no known destination. A4 = slot, D4 = current BG address.
+screen_bg_cache_select:
+		move.l	screen_bg_cache,d0
+		beq.s	screen_bg_cache_select_done
+		move.l	d0,a4
+		move.l	bitmap_bg,d4
+		beq.s	screen_bg_cache_unknown
+		cmp.l	gb_bplanes_I,d4
+		beq.s	screen_bg_cache_found
+		cmp.l	gb_bplanes_II,d4
+		bne.s	screen_bg_cache_unknown
+		lea	screen_bg_cache_slot(a4),a4
+screen_bg_cache_found:
+		moveq.l	#1,d0
+screen_bg_cache_select_done:
+		rts
+screen_bg_cache_unknown:
+		bsr.w	screen_bg_cache_invalidate
+		moveq.l	#0,d0
+		rts
+
+screen_bg_cache_compare: MACRO
+		move.l	(\1),d0
+		cmp.l	\2(a0),d0
+		bne.w	screen_bg_cache_save
+		move.l	4(\1),d0
+		cmp.l	\2+4(a0),d0
+		bne.w	screen_bg_cache_save
+		move.l	8(\1),d0
+		cmp.l	\2+8(a0),d0
+		bne.w	screen_bg_cache_save
+		move.l	12(\1),d0
+		cmp.l	\2+12(a0),d0
+		bne.w	screen_bg_cache_save
+		ENDM
+
+screen_bg_cache_store: MACRO
+		movem.l	(\1),d0/d4-d6
+		movem.l	d0/d4-d6,\2(a0)
+		ENDM
+
+screen_bg_cache_block:
+		movem.l	a0-a1,-(sp)
+		move.l	screen_bg_cache_next,a0
+		add.l	#64,screen_bg_cache_next
+		move.l	screen_bg_cache_band,a1
+		bclr	d2,(a1)
+		bne.w	screen_bg_cache_save
+		screen_bg_cache_compare a4,0
+		screen_bg_cache_compare a5,16
+		screen_bg_cache_compare a6,32
+		screen_bg_cache_compare a2,48
+		movem.l	(sp)+,a0-a1
+		moveq.l	#0,d0
+		rts
+screen_bg_cache_save:
+		screen_bg_cache_store a4,0
+		screen_bg_cache_store a5,16
+		screen_bg_cache_store a6,32
+		screen_bg_cache_store a2,48
+		movem.l	(sp)+,a0-a1
+		moveq.l	#1,d0
+		rts
+
+; Record the full two-byte merge footprint, regardless of OBJ priority or
+; transparency. Coordinates match the renderer's byte additions/clipping.
+screen_bg_mark_objects:
+		move.l	lcd_control,d1
+		btst	#1,d1
+		beq.s	screen_bg_mark_obj_done
+		bsr.w	screen_bg_cache_select
+		beq.s	screen_bg_mark_obj_done
+		move.l	a4,a0
+		moveq.l	#8,d0
+		btst	#2,d1
+		beq.s	screen_bg_mark_obj_size
+		moveq.l	#16,d0
+screen_bg_mark_obj_size:
+		move.l	d0,d1
+		move.l	gb_memory,a1
+		add.l	#$fe00,a1
+		moveq.l	#40-1,d2
+screen_bg_mark_obj:
+		moveq.l	#0,d4
+		moveq.l	#0,d5
+		move.b	(a1),d4
+		beq.s	screen_bg_mark_obj_next
+		move.b	1(a1),d5
+		beq.s	screen_bg_mark_obj_next
+		add.b	bg_scroll_y+3,d4
+		cmp.w	#168,d4
+		bhs.s	screen_bg_mark_obj_next
+		add.b	bg_scroll_x+3,d5
+		cmp.w	#176,d5
+		bhs.s	screen_bg_mark_obj_next
+		lsr.w	#3,d5
+		move.w	d5,d6
+		addq.w	#1,d6
+		move.w	d1,d7
+		bsr.s	screen_bg_mark_region
+screen_bg_mark_obj_next:
+		addq.l	#4,a1
+		dbra	d2,screen_bg_mark_obj
+screen_bg_mark_obj_done:
+		rts
+
+; A0 = slot, D4 = first row, D5/D6 = inclusive byte bounds, D7 = height.
+; Dirty masks cover only the cached region (bytes 4..19, rows 16..167).
+screen_bg_mark_region:
+		cmp.w	#4,d6
+		blo.s	screen_bg_mark_region_done
+		cmp.w	#20,d5
+		bhs.s	screen_bg_mark_region_done
+		subq.w	#4,d5
+		bpl.s	screen_bg_mark_start
+		moveq.l	#0,d5
+screen_bg_mark_start:
+		cmp.w	#19,d6
+		bls.s	screen_bg_mark_end
+		moveq.l	#19,d6
+screen_bg_mark_end:
+		subq.w	#4,d6
+		lsr.w	#2,d5
+		lsr.w	#2,d6
+		addq.w	#1,d6
+		moveq.l	#15,d0
+		lsr.b	d5,d0
+		moveq.l	#-16,d5
+		lsr.b	d6,d5
+		and.b	d5,d0
+		subq.w	#1,d7
+		add.w	d4,d7
+		sub.w	#16,d7
+		bmi.s	screen_bg_mark_region_done
+		lsr.w	#3,d7
+		cmp.w	#18,d7
+		bls.s	screen_bg_mark_last
+		moveq.l	#18,d7
+screen_bg_mark_last:
+		sub.w	#16,d4
+		bpl.s	screen_bg_mark_first
+		moveq.l	#0,d4
+screen_bg_mark_first:
+		lsr.w	#3,d4
+		sub.w	d4,d7
+		bmi.s	screen_bg_mark_region_done
+		lea	4(a0,d4.w),a3
+screen_bg_mark_band:
+		or.b	d0,(a3)+
+		dbra	d7,screen_bg_mark_band
+screen_bg_mark_region_done:
+		rts
 
 ;««««««««««««««««««««««««««««««««««««««««««««««»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»»
 ;		do the window
@@ -568,9 +760,9 @@ xit_cdata:	rts
 
 screen_draw_wi:	move.l	lcd_control,d0			;d0 = lcd control byte.
 		btst	#5,d0				;window display?
-		beq.s	xit_cdata			;nope.
+		beq.w	xit_cdata			;nope.
 		btst	#0,d0
-		beq.s	xit_cdata
+		beq.w	xit_cdata
 
 		move.l	gb_memory,a0
 		move.l	a0,a2
@@ -643,6 +835,10 @@ win_frame_span:
 		ble.s	screen_draw_wxt			;too much down.
 		move.l	d6,d0
 		lsl.w	#3,d0				;whole tile rows as before.
+		tst.l	screen_bg_cache
+		beq.s	window_tiles_ready
+		bsr.w	screen_bg_mark_window
+window_tiles_ready:
 		move.l	tile_adder,d2
 window_loop_y:	movem.l	d0/d7/a0-a2,-(sp)
 		move.l	d7,d3
@@ -661,6 +857,31 @@ window_loop_y:	movem.l	d0/d7/a0-a2,-(sp)
 		lea	-16(a1),a1
 		bra.s	window_loop_y
 screen_draw_wxt:rts
+
+screen_bg_mark_window:
+		movem.l	d0/d4-d7/a0/a3-a5,-(sp)
+		bsr.w	screen_bg_cache_select
+		beq.s	screen_bg_mark_window_done
+		cmp.l	(a4),d4
+		bne.s	screen_bg_mark_window_done
+		move.l	a4,a0
+		move.l	d7,d6
+		tst.w	d1
+		bne.s	screen_bg_mark_window_spill
+		subq.w	#1,d6
+screen_bg_mark_window_spill:
+		move.l	a2,d5
+		sub.l	d4,d5
+		divu.w	#24,d5
+		moveq.l	#0,d4
+		move.w	d5,d4
+		swap	d5
+		add.w	d5,d6
+		move.l	(sp),d7
+		bsr.w	screen_bg_mark_region
+screen_bg_mark_window_done:
+		movem.l	(sp)+,d0/d4-d7/a0/a3-a5
+		rts
 
 ; Shared one-row writer. A0 = tile IDs, A1 = pattern base plus row offset,
 ; A3/A4 = plane destinations with the same alignment. D1 = right shift,
@@ -839,6 +1060,134 @@ spr_order_advance:
 		tst.w	d0
 spr_order_done:
 		rts
+
+SPR_LINE_SLOT	=4+40*4
+SPR_LINE_BYTES	=4+40*4+144*SPR_LINE_SLOT
+
+spr_line_cache_open:
+		tst.b	cache_graphics
+		beq.s	spr_line_open_done
+		tst.b	old_refresh
+		bne.s	spr_line_open_done
+		move.l	#SPR_LINE_BYTES,d0
+		move.l	#MEMF_FAST!MEMF_CLEAR,d1
+		move.l	exec_base,a6
+		jsr	AllocVec(a6)
+		move.l	d0,spr_line_cache
+		bne.s	spr_line_open_done
+		st	aga_cache_unavailable
+spr_line_open_done:
+		rts
+
+spr_line_cache_close:
+		move.l	spr_line_cache,d0
+		beq.s	spr_line_close_done
+		clr.l	spr_line_cache
+		move.l	d0,a1
+		move.l	exec_base,a6
+		jsr	FreeVec(a6)
+spr_line_close_done:
+		rts
+
+; A0 = live OAM, D4.W = LY+16, D5.W = height-1. On a hit A0 points to
+; OAM-ordered picks and D0.W is the count. D2.W=-1 requests the old picker.
+; Comparing live bytes also catches the direct writes in FAST/WARP and restores.
+spr_line_lookup:
+		moveq.l	#-1,d2
+		move.l	spr_line_cache,d0
+		beq.w	spr_line_lookup_done
+		move.l	d0,a2
+		cmp.b	(a2),d5
+		bne.s	spr_line_remember
+		lea	4(a2),a4
+		move.l	a0,a5
+		moveq.l	#40-1,d0
+spr_line_compare:
+		cmpm.l	(a4)+,(a5)+
+		bne.s	spr_line_remember
+		dbra	d0,spr_line_compare
+		tst.b	1(a2)
+		beq.s	spr_line_get
+		subq.b	#1,1(a2)
+		bne.s	spr_line_lookup_done
+		bsr.w	spr_line_build
+spr_line_get:
+		move.w	d4,d0
+		sub.w	#16,d0
+		mulu.w	#SPR_LINE_SLOT,d0
+		lea	4+40*4(a2,d0.l),a0
+		move.l	(a0)+,d0
+		moveq.l	#0,d2
+spr_line_lookup_done:
+		rts
+
+spr_line_remember:
+		move.b	d5,(a2)
+		move.b	#8,1(a2)			;avoid rebuilding on repeated mid-frame writes.
+		lea	4(a2),a4
+		move.l	a0,a5
+		moveq.l	#40-1,d0
+spr_line_save:
+		move.l	(a5)+,(a4)+
+		dbra	d0,spr_line_save
+		rts
+
+spr_line_build:
+		lea	4+40*4(a2),a4
+		move.w	#144-1,d0
+spr_line_clear:
+		clr.l	(a4)
+		lea	SPR_LINE_SLOT(a4),a4
+		dbra	d0,spr_line_clear
+		lea	4(a2),a4
+		moveq.l	#40-1,d3
+spr_line_build_obj:
+		move.l	(a4)+,d7
+		bfextu	d7{0:8},d0
+		add.w	d5,d0				;last covered LY+16.
+		cmp.w	#16,d0
+		blo.s	spr_line_build_next
+		move.w	d0,d1
+		sub.w	d5,d1				;first covered LY+16.
+		cmp.w	#159,d1
+		bhi.s	spr_line_build_next
+		cmp.w	#159,d0
+		bls.s	spr_line_end_clipped
+		moveq.l	#0,d0
+		move.w	#159,d0
+spr_line_end_clipped:
+		cmp.w	#16,d1
+		bhs.s	spr_line_start_clipped
+		moveq.l	#16,d1
+spr_line_start_clipped:
+		sub.w	d1,d0
+		sub.w	#16,d1
+		mulu.w	#SPR_LINE_SLOT,d1
+		lea	4+40*4(a2,d1.l),a5
+spr_line_append:
+		move.l	(a5),d1
+		move.l	d7,4(a5,d1.w*4)
+		addq.l	#1,(a5)
+		lea	SPR_LINE_SLOT(a5),a5
+		dbra	d0,spr_line_append
+spr_line_build_next:
+		dbra	d3,spr_line_build_obj
+		rts
+
+; DMG sorts and may reverse spr_pick in place; don't modify cached entries.
+spr_line_copy:
+		lea	spr_pick,a6
+		move.w	d0,d2
+		subq.w	#1,d0
+		bmi.s	spr_line_copy_done
+spr_line_copy_next:
+		move.l	(a0)+,(a6)+
+		dbra	d0,spr_line_copy_next
+spr_line_copy_done:
+		rts
+
+		cnop	0,4
+spr_line_cache:	dc.l	0
 
 ; Only passes with an enabled backdrop and a priority OBJ need a coverage
 ; map. Reverse the picks so the existing backwards readers draw front first.
@@ -1944,9 +2293,10 @@ cyber_screen_capture:
 		move.l	gb_bmap_I,a5
 		move.l	game_array,a2
 		gfx_time_start
-		bsr.l	planar_to_pens
+		bsr.l	window_rtg_to_pens
 		gfx_time_end gfx_prof_read
-		bsr.w	cyber_screen_data_exit
+		move.l	#159,d2
+		move.l	#143,d3
 		move.l	gb_screen_ptr,a0		;the screen.
 		lea	sc_RastPort(a0),a0
 		bra.w	output_screen_pixels

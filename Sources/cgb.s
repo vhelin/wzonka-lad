@@ -216,6 +216,7 @@ cgb_boot_pal:	move.l	(a1),d1
 		move.l	4(a1),d1
 		move.l	d1,(a0)+
 		dbra	d0,cgb_boot_pal
+		clr.w	cgb_aga_next_y
 		move.l	#$00000011,d3
 		move.l	#4,d4
 		clr.b	h_the_flag
@@ -421,6 +422,17 @@ cgb_pd_body:
 		beq.s	cgb_pd_readback
 		move.b	d6,(a0,d0.l)
 		st	cgb_win_dirty
+		tst.b	old_render
+		bne.s	cgb_pd_readback
+		tst.b	old_refresh
+		bne.s	cgb_pd_readback
+		move.l	d1,-(SP)
+		move.l	a0,d1
+		sub.l	#cgb_bg_pal,d1
+		add.w	d0,d1
+		lsr.w	#1,d1
+		bfset	cgb_aga_pending{d1:1}
+		move.l	(SP)+,d1
 cgb_pd_readback:
 		move.b	d6,(a6)
 		btst	#7,d1
@@ -789,7 +801,7 @@ cgb_scan_out:
 		movem.l	(SP)+,d0-d7/a0-a6
 		rts
 
-; d0.w = line. Writes the index row and, for AGA Full GFX, a palette snapshot.
+; d0.w = line. Writes the index row and, for AGA Full GFX, palette changes.
 cgb_render_y:
 		move.w	d0,cgb_y
 		mulu.w	#160,d0
@@ -1062,11 +1074,23 @@ cgb_spr_height:
 		moveq.l	#0,d4
 		move.w	cgb_y,d4
 		add.w	#16,d4
+		move.l	gb_memory,a0
+		lea	$fe00(a0),a0
+		moveq.l	#40-1,d6
+		tst.l	spr_line_cache
+		beq.s	cgb_spr_setup
+		subq.w	#1,d5
+		bsr.w	spr_line_lookup
+		tst.w	d2
+		bmi.s	cgb_spr_setup
+		move.w	d0,d6
+		subq.w	#1,d6
+		bmi.w	cgb_spr_empty
+cgb_spr_setup:
 		move.l	d4,a6
-		move.l	gb_memory,a5
-		move.l	a5,a3
+		move.l	a0,a5
+		move.l	gb_memory,a3
 		add.l	#$8000,a3
-		lea	$fe00(a5),a5
 		move.l	cgb_vram,a4
 		tst.b	cgb_vbk
 		beq.s	cgb_spr_banks
@@ -1075,7 +1099,7 @@ cgb_spr_height:
 		move.l	a0,a4
 cgb_spr_banks:
 		lea	cgb_sprx,a1
-		moveq.l	#40-1,d7
+		move.w	d6,d7
 cgb_spr_one:
 		move.l	(a5)+,d3
 		bfextu	d3{0:8},d0
@@ -1179,6 +1203,7 @@ cgb_spr_pixn:
 		blo.s	cgb_spr_pix
 cgb_spr_next:
 		dbra	d7,cgb_spr_one
+cgb_spr_empty:
 		tst.b	cgb_sprites_found
 		rts
 
@@ -1220,15 +1245,92 @@ cgb_comp_next:
 		rts
 
 cgb_snap_pal:
-		move.l	cgb_snap,a1
 		move.w	cgb_y,d0
-		mulu.w	#128,d0
-		add.l	d0,a1
+		beq.s	cgb_snap_first
+		lea	cgb_aga_row_changes,a2
+		move.w	cgb_aga_next_y,d1
+		beq.s	cgb_snap_restart
+		cmp.w	d0,d1
+		beq.s	cgb_snap_row
+		blo.s	cgb_snap_gap
+cgb_snap_restart:
+		bsr.s	cgb_snap_first
+		moveq.l	#1,d1
+		cmp.w	d0,d1
+		beq.s	cgb_snap_row
+cgb_snap_gap:
+		; On a partial frame, keep the last captured palette in skipped rows.
+		lea	(a2,d1.w*8),a3
+cgb_snap_fill:
+		clr.l	(a3)+
+		clr.l	(a3)+
+		addq.w	#1,d1
+		cmp.w	d0,d1
+		blo.s	cgb_snap_fill
+cgb_snap_row:
+		move.w	d0,d1
+		addq.w	#1,d1
+		move.w	d1,cgb_aga_next_y
+		lea	(a2,d0.w*8),a2
+		movem.l	cgb_aga_pending,d4-d5
+		move.l	d4,d1
+		or.l	d5,d1
+		bne.s	cgb_snap_changes
+		move.l	d1,(a2)+
+		move.l	d1,(a2)
+		rts
+
+cgb_snap_first:
+		move.l	cgb_snap,a1
 		lea	cgb_bg_pal,a0
-		moveq.l	#32-1,d0
+		lea	cgb_aga_previous,a3
+		moveq.l	#32-1,d1
 cgb_snap_copy:
-		move.l	(a0)+,(a1)+
-		dbra	d0,cgb_snap_copy
+		move.l	(a0)+,d2
+		move.l	d2,(a1)+
+		move.l	d2,(a3)+
+		dbra	d1,cgb_snap_copy
+		move.w	#1,cgb_aga_next_y
+		clr.l	cgb_aga_pending
+		clr.l	cgb_aga_pending+4
+		rts
+
+cgb_snap_changes:
+		mulu.w	#128,d0
+		move.l	cgb_snap,a3
+		add.l	d0,a3
+		lea	cgb_bg_pal,a0
+		lea	cgb_aga_previous,a1
+		move.l	d4,d3
+		bsr.s	cgb_snap_bank
+		lea	64(a0),a0
+		lea	64(a1),a1
+		lea	64(a3),a3
+		move.l	d5,d3
+		bsr.s	cgb_snap_bank
+		clr.l	cgb_aga_pending
+		clr.l	cgb_aga_pending+4
+		rts
+
+; Pending writes can change both bytes of a color, or revert before this line.
+cgb_snap_bank:
+		moveq.l	#0,d2
+		tst.l	d3
+		beq.s	cgb_snap_bank_end
+cgb_snap_pen:
+		bfffo	d3{0:32},d1
+		bfclr	d3{d1:1}
+		move.w	(a0,d1.w*2),d0
+		cmp.w	(a1,d1.w*2),d0
+		beq.s	cgb_snap_pen_next
+		move.w	d0,(a1,d1.w*2)
+		move.w	d0,(a3,d1.w*2)
+		bfset	d2{d1:1}
+cgb_snap_pen_next:
+		tst.l	d3
+		bne.s	cgb_snap_pen
+cgb_snap_bank_end:
+		move.l	d2,(a2)+
 		rts
 
 cgb_present:
@@ -1359,10 +1461,14 @@ cgb_expand_os:
 		bsr.l	cgb_build_plane_lut
 cgb_os_bitmap:
 		move.l	gb_bmap_I,a0
+		lea	cgb_os_dest_a,a5
+		moveq.l	#0,d2
 		move.l	bm_Planes(a0),d0
 		cmp.l	bitmap_bg,d0
 		beq.s	cgb_os_bmap
 		move.l	gb_bmap_II,a0
+		lea	cgb_os_dest_b,a5
+		move.w	#160*144,d2
 cgb_os_bmap:
 		move.w	bm_BytesPerRow(a0),cgb_stride
 		move.w	bm_Rows(a0),d0
@@ -1383,6 +1489,7 @@ cgb_os_depth_cap:
 		moveq.l	#16,d1
 cgb_os_origin:
 		move.w	d1,cgb_yoff
+		bsr.l	cgb_os_prepare_history
 		moveq.l	#0,d7
 cgb_os_line:
 		bsr.l	cgb_line_ptr
@@ -1391,6 +1498,11 @@ cgb_os_line:
 		add.w	d7,d0
 		mulu.w	cgb_stride,d0
 		add.l	d0,a0
+		tst.l	a6
+		beq.s	cgb_os_whole_line
+		bsr.l	cgb_plot_os_dirty
+		bra.s	cgb_os_next_line
+cgb_os_whole_line:
 		tst.l	cgb_pair_lut
 		beq.s	cgb_os_single_pixels
 		bsr.l	cgb_plot_os_pairs
@@ -1403,6 +1515,54 @@ cgb_os_next_line:
 		blo.w	cgb_os_line
 		rts
 
+; Tags belong to the actual destination, including its geometry and pen map.
+; A miss seeds the history and redraws unconditionally. A hit returns a6.
+cgb_os_prepare_history:
+		move.l	cgb_os_history,d0
+		move.l	d0,a6
+		beq.s	cgb_os_history_done
+		add.w	d2,a6
+		move.w	cgb_stride,d1
+		swap	d1
+		move.b	cgb_draw_depth,d1
+		lsl.w	#8,d1
+		move.b	cgb_yoff+1,d1
+		move.l	bitmap_bg,d0
+		move.l	cgb_plane_bytes,d3
+		cmp.l	(a5),d0
+		bne.s	cgb_os_history_seed
+		cmpa.l	4(a5),a0
+		bne.s	cgb_os_history_seed
+		cmp.l	8(a5),d3
+		bne.s	cgb_os_history_seed
+		cmp.l	12(a5),d1
+		bne.s	cgb_os_history_seed
+		lea	cgb_pen,a0
+		lea	16(a5),a1
+		moveq.l	#64/4-1,d0
+cgb_os_history_check:
+		cmpm.l	(a0)+,(a1)+
+		bne.s	cgb_os_history_copy
+		dbra	d0,cgb_os_history_check
+cgb_os_history_done:
+		rts
+cgb_os_history_seed:
+		move.l	d0,(a5)
+		move.l	a0,4(a5)
+		move.l	d3,8(a5)
+		move.l	d1,12(a5)
+cgb_os_history_copy:
+		lea	cgb_pen,a0
+		lea	16(a5),a1
+		moveq.l	#64/4,d0
+		bsr.l	cgb_copy
+		move.l	cgb_index,a0
+		move.l	a6,a1
+		move.l	#160*144/4,d0
+		bsr.l	cgb_copy
+		sub.l	a6,a6
+		rts
+
 cgb_expand_aga:
 		bsr.l	cgb_prepare_planar_pairs
 		bne.s	cgb_aga_geometry
@@ -1410,6 +1570,18 @@ cgb_expand_aga:
 cgb_aga_geometry:
 		move.l	#40,cgb_plane_bytes
 		move.b	#6,cgb_draw_depth
+		move.l	aga_map_inactive,d0
+		lea	cgb_aga_zero_a,a1
+		cmp.l	aga_map_I,d0
+		beq.s	cgb_aga_zero_check
+		lea	cgb_aga_zero_b,a1
+cgb_aga_zero_check:
+		cmp.l	(a1),d0
+		beq.s	cgb_aga_zero_ready
+		move.l	d0,(a1)
+		move.l	d0,a0
+		bsr.s	cgb_aga_clear
+cgb_aga_zero_ready:
 		moveq.l	#0,d7
 cgb_aga_line:
 		bsr.l	cgb_line_ptr
@@ -1417,9 +1589,25 @@ cgb_aga_line:
 		move.w	d7,d0
 		mulu.w	#320,d0
 		add.l	d0,a0
-		move.l	a0,a1
-		; The converter overwrites the middle 20 bytes in each active plane.
+		add.l	#64/8,a0			;left edge. DMG keeps two extra bytes for scroll.
+		tst.l	cgb_pair_lut
+		beq.s	cgb_aga_single_pixels
+		bsr.l	cgb_plot_aga_pairs
+		bra.s	cgb_aga_next_line
+cgb_aga_single_pixels:
+		bsr.l	cgb_plot_planes
+cgb_aga_next_line:
+		addq.w	#1,d7
+		cmp.w	#144,d7
+		blo.w	cgb_aga_line
+		rts
+
+; Only the middle 20 bytes of six planes are written after initialization.
+cgb_aga_clear:
 		moveq.l	#0,d1
+		move.w	#144-1,d2
+cgb_aga_clear_row:
+		move.l	a0,a1
 		moveq.l	#6-1,d0
 cgb_aga_clear_margins:
 		move.l	d1,(a1)
@@ -1433,17 +1621,20 @@ cgb_aga_clear_margins:
 cgb_aga_clear_unused:
 		move.l	d1,(a1)+
 		dbra	d0,cgb_aga_clear_unused
-		add.l	#64/8,a0			;left edge. DMG keeps two extra bytes for scroll.
-		tst.l	cgb_pair_lut
-		beq.s	cgb_aga_single_pixels
-		bsr.l	cgb_plot_aga_pairs
-		bra.s	cgb_aga_next_line
-cgb_aga_single_pixels:
-		bsr.l	cgb_plot_planes
-cgb_aga_next_line:
-		addq.w	#1,d7
-		cmp.w	#144,d7
-		blo.w	cgb_aga_line
+		lea	320(a0),a0
+		dbra	d2,cgb_aga_clear_row
+		rts
+
+; gfx_cache_open runs this even with caching disabled, after screen_empty.
+; No buffer address or viewport identity is trusted across runs.
+cgb_present_cache_reset:
+		clr.l	cgb_os_dest_a
+		clr.l	cgb_os_dest_b
+		clr.l	cgb_aga_zero_a
+		clr.l	cgb_aga_zero_b
+		clr.l	cgb_os_rgb_view
+		move.l	#-1,cgb_aga_pending
+		move.l	#-1,cgb_aga_pending+4
 		rts
 
 ; Cache the actual pen map, not the RGBs that produced it.
@@ -1607,7 +1798,7 @@ cgb_plot_planar_setup: MACRO
 		subq.l	#1,d0
 		mulu.l	d4,d0
 		lea	(a0,d0.l),a5
-		moveq.l	#20-1,d6
+		moveq.l	#\1-1,d6
 		ENDM
 
 cgb_store_planar_byte: MACRO
@@ -1650,7 +1841,7 @@ cgb_plot_shallow\@:
 
 ; a0 = plane 0, a3 = index row, a2/a4 = per-pixel LUTs.
 cgb_plot_planes:
-		cgb_plot_planar_setup
+		cgb_plot_planar_setup 20
 		moveq.l	#0,d1
 cgb_plot_byte:
 		move.b	(a3)+,d1
@@ -1689,10 +1880,64 @@ cgb_os_plot_word_next:
 		dbra	d6,cgb_os_plot_word
 		rts
 cgb_plot_os_pair_shallow:
-		cgb_plot_planar_setup
+		cgb_plot_planar_setup 20
 cgb_plot_os_pair_byte:
 		cgb_pack_pair_byte
 		cgb_store_planar_byte cgb_plot_os_pair_byte
+
+; Compare sixteen final indices at a time. a6 follows this destination's history.
+cgb_plot_os_dirty:
+		move.w	d7,-(SP)
+		moveq.l	#10-1,d7
+cgb_os_dirty_block:
+		cmpm.l	(a3)+,(a6)+
+		bne.s	cgb_os_dirty_first
+		cmpm.l	(a3)+,(a6)+
+		bne.s	cgb_os_dirty_second
+		cmpm.l	(a3)+,(a6)+
+		bne.s	cgb_os_dirty_third
+		cmpm.l	(a3)+,(a6)+
+		bne.s	cgb_os_dirty_miss
+cgb_os_dirty_advance:
+		addq.l	#2,a0
+cgb_os_dirty_next:
+		dbra	d7,cgb_os_dirty_block
+		move.w	(SP)+,d7
+		rts
+cgb_os_dirty_first:
+		lea	12(a3),a3
+		lea	12(a6),a6
+		bra.s	cgb_os_dirty_miss
+cgb_os_dirty_second:
+		addq.l	#8,a3
+		addq.l	#8,a6
+		bra.s	cgb_os_dirty_miss
+cgb_os_dirty_third:
+		addq.l	#4,a3
+		addq.l	#4,a6
+cgb_os_dirty_miss:
+		lea	-16(a3),a3
+		move.l	(a3),-16(a6)
+		move.l	4(a3),-12(a6)
+		move.l	8(a3),-8(a6)
+		move.l	12(a3),-4(a6)
+		tst.l	cgb_pair_lut
+		beq.s	cgb_os_dirty_pixels
+		cmp.b	#5,cgb_draw_depth
+		blo.s	cgb_os_dirty_shallow
+		move.l	cgb_plane_bytes,a4
+		moveq.l	#0,d6
+		bsr.l	cgb_os_plot_word
+		bra.s	cgb_os_dirty_next
+cgb_os_dirty_shallow:
+		cgb_plot_planar_setup 2
+		bsr.l	cgb_plot_os_pair_byte
+		bra.s	cgb_os_dirty_advance
+cgb_os_dirty_pixels:
+		cgb_plot_planar_setup 2
+		moveq.l	#0,d1
+		bsr.l	cgb_plot_byte
+		bra.s	cgb_os_dirty_advance
 
 cgb_build_os_pens:
 		moveq.l	#32,d0
@@ -1896,11 +2141,50 @@ cgb_load_split:
 		bra.w	cgb_load_one
 cgb_load_end:
 		clr.l	(a0)
+		st	cgb_os_rgb_changed
 		rts
 
 cgb_load_os_pal:
-		move.l	gb_screen_ptr,a0
+		move.l	gb_screen_ptr,d0
+		bne.s	cgb_rgb_viewport
+		clr.l	cgb_os_rgb_view
+		rts
+cgb_rgb_viewport:
+		move.l	d0,a0
 		lea	sc_ViewPort(a0),a0
+		move.l	vp_ColorMap(a0),d1
+		bne.s	cgb_rgb_check_view
+		clr.l	cgb_os_rgb_view
+		bra.s	cgb_rgb_upload
+cgb_rgb_check_view:
+		cmp.l	cgb_os_rgb_view,d0
+		bne.s	cgb_rgb_store
+		cmp.l	cgb_os_rgb_cm,d1
+		bne.s	cgb_rgb_store
+		tst.b	cgb_os_rgb_changed
+		beq.s	cgb_rgb_done
+		; Rebuilding the pen map need not change the final RGB32 words.
+		move.l	cgb_rgb,a1
+		lea	cgb_os_rgb_last,a2
+		bsr.s	cgb_rgb_count
+cgb_rgb_compare:
+		cmpm.l	(a1)+,(a2)+
+		bne.s	cgb_rgb_store
+		dbra	d2,cgb_rgb_compare
+		clr.b	cgb_os_rgb_changed
+cgb_rgb_done:
+		rts
+cgb_rgb_store:
+		move.l	d0,cgb_os_rgb_view
+		move.l	d1,cgb_os_rgb_cm
+		move.l	cgb_rgb,a1
+		lea	cgb_os_rgb_last,a2
+		bsr.s	cgb_rgb_count
+cgb_rgb_save:
+		move.l	(a1)+,(a2)+
+		dbra	d2,cgb_rgb_save
+		clr.b	cgb_os_rgb_changed
+cgb_rgb_upload:
 		move.l	cgb_rgb,a1
 		tst.b	forbid_permit_status
 		bne.s	cgb_rgb_locked
@@ -1918,6 +2202,13 @@ cgb_load_os_pal:
 cgb_rgb_locked:
 		move.l	graphics_base,a6
 		jsr	LoadRGB32(a6)
+		rts
+
+; DBRA count including the header and terminator.
+cgb_rgb_count:
+		move.w	(a1),d2
+		mulu.w	#3,d2
+		addq.w	#1,d2
 		rts
 
 ; 5-bit channel in d0 becomes a LoadRGB32 long.
@@ -2306,9 +2597,14 @@ cgb_scale_window:
 		tst.l	d2
 		beq.w	cgb_scale_abort
 		gfx_time_start
+		lea	cgb_scale_xmap,a5
+		lea	cgb_scale_ymap,a4
+		cmp.w	cgb_scale_width,d2
+		beq.s	cgb_scale_check_y
+		move.w	d2,cgb_scale_width
 		cmp.w	#160,d2
-		beq.s	cgb_scale_rows
-		move.l	window_scale_table,a3
+		beq.s	cgb_scale_check_y
+		move.l	a5,a3
 		moveq.l	#0,d4
 		move.w	d2,d6
 		subq.w	#1,d6
@@ -2318,26 +2614,37 @@ cgb_scale_build_x:
 		move.b	d0,(a3)+
 		add.l	#160,d4
 		dbra	d6,cgb_scale_build_x
+cgb_scale_check_y:
+		cmp.w	cgb_scale_height,d3
+		beq.s	cgb_scale_rows
+		move.w	d3,cgb_scale_height
+		move.l	a4,a3
+		moveq.l	#0,d4
+		move.w	d3,d6
+		subq.w	#1,d6
+cgb_scale_build_y:
+		move.l	d4,d0
+		divu.w	d3,d0
+		mulu.w	#160,d0
+		move.w	d0,(a3)+
+		add.l	#144,d4
+		dbra	d6,cgb_scale_build_y
 cgb_scale_rows:
 		move.l	game_array,a0
 		move.l	game_scale_array,a1
-		moveq.l	#0,d5
+		move.w	d3,d5
+		subq.w	#1,d5
 		moveq.l	#0,d0
 		moveq.l	#-1,d7
 cgb_scale_y:
-		cmp.w	d3,d5
-		bhs.w	cgb_scale_done
-		move.w	d5,d4
-		mulu.w	#144,d4
-		divu.w	d3,d4
+		move.w	(a4)+,d4
 		cmp.w	d7,d4
 		beq.s	cgb_scale_repeat
 		move.w	d4,d7
-		mulu.w	#160,d4
-		lea	(a0,d4.l),a2
+		lea	(a0,d4.w),a2
 		cmp.w	#160,d2
 		beq.s	cgb_scale_copy
-		move.l	window_scale_table,a3
+		move.l	a5,a3
 		move.w	d2,d6
 		lsr.w	#3,d6			;Window widths are 16-pixel aligned.
 		subq.w	#1,d6
@@ -2360,8 +2667,8 @@ cgb_scale_x:
 		move.b	(a2,d0.w),(a1)+
 		dbra	d6,cgb_scale_x
 cgb_scale_next:
-		addq.w	#1,d5
-		bra.w	cgb_scale_y
+		dbra	d5,cgb_scale_y
+		bra.s	cgb_scale_done
 cgb_scale_repeat:
 		move.l	a1,a2
 		sub.l	d2,a2
@@ -2408,6 +2715,8 @@ cgb_copper_colors:
 		bne.s	cgb_copper_pal
 		tst.b	cgb_white_frame
 		bne.s	cgb_copper_pal
+		tst.w	cgb_aga_next_y
+		beq.s	cgb_copper_pal
 		move.l	cgb_snap,a1
 cgb_copper_pal:
 		move.l	aga_col_cI,a0
@@ -2487,15 +2796,19 @@ cgb_copper_lines:
 		move.l	copper_I,a1
 		add.l	#8192-8,a1
 		move.l	cgb_snap,a2
-		lea	128(a2),a3
+		lea	128(a2),a2
+		lea	cgb_aga_row_changes+8,a3
 		moveq.l	#1,d7
 cgb_line_scan:
-		cmp.w	#144,d7
+		cmp.w	cgb_aga_next_y,d7
 		bhs.w	cgb_line_end
 		lea	320(a0),a4
 		cmp.l	a1,a4
 		bhs.w	cgb_line_end
-		bsr.l	cgb_snap_diff
+		move.l	(a3)+,d4
+		move.l	(a3)+,d5
+		move.l	d4,d0
+		or.l	d5,d0
 		beq.w	cgb_line_same
 		move.w	#$2d11,d0
 		move.w	d7,d1
@@ -2504,71 +2817,50 @@ cgb_line_scan:
 		add.w	d1,d0
 		move.w	d0,(a0)+
 		move.w	#$fffe,(a0)+
-		movem.l	d7/a1-a3,-(SP)
-		move.l	a3,a1
-		bsr.l	cgb_emit_changed_colors
-		movem.l	(SP)+,d7/a1-a3
-		move.l	a3,a2
+		move.w	d7,-(SP)
+		; Start with OBJ so sprite colors don't wait behind the BG bank.
+		tst.l	d5
+		beq.s	cgb_line_bg
+		move.w	#$2000+Q,d6
+		lea	64(a2),a4
+		bsr.s	cgb_emit_changed_bank
+		tst.l	d4
+		bne.s	cgb_line_bg
+		move.w	#bplcon3,(a0)+
+		move.w	#Q,(a0)+
+		bra.s	cgb_line_emitted
+cgb_line_bg:
+		move.l	d4,d5
+		move.w	#Q,d6
+		move.l	a2,a4
+		bsr.s	cgb_emit_changed_bank
+cgb_line_emitted:
+		move.w	(SP)+,d7
 cgb_line_same:
-		lea	128(a3),a3
+		lea	128(a2),a2
 		addq.w	#1,d7
 		bra.w	cgb_line_scan
 cgb_line_end:
 		move.l	#$fffffffe,(a0)
 		rts
 
-; Compares 128 bytes at a2 and a3. Z set when they match.
-cgb_snap_diff:
-		moveq.l	#32-1,d0
-		move.l	a2,a4
-		move.l	a3,a5
-cgb_snap_cmp:
-		cmp.l	(a4)+,(a5)+
-		bne.s	cgb_snap_diff_rts
-		dbra	d0,cgb_snap_cmp
-cgb_snap_diff_rts:
-		rts
-
-; Start with OBJ so sprite palette changes don't wait behind the BG bank.
-; a1/a2 = new/previous RGB555 palettes. Only write changed entries.
-cgb_emit_changed_colors:
-		move.l	a1,cgb_emit_pal
-		moveq.l	#32,d7
-		move.w	#$180,d1
-		move.w	#$2000+Q,d4
-		moveq.l	#-1,d5
-cgb_emit_changed:
-		cmp.w	#64,d7
-		bne.s	cgb_emit_compare
-		moveq.l	#0,d7
-		move.w	#$180,d1
-		move.w	#Q,d4
-cgb_emit_compare:
-		move.l	cgb_emit_pal,a1
-		move.w	d7,d0
-		add.w	d0,d0
-		move.w	(a1,d0.w),d2
-		cmp.w	(a2,d0.w),d2
-		beq.s	cgb_emit_next
-		cmp.w	d4,d5
-		beq.s	cgb_emit_selected
-		move.w	d4,d5
+; d5 = changed pens, d6 = bank select, a4 = this bank's recorded values.
+cgb_emit_changed_bank:
 		move.w	#bplcon3,(a0)+
-		move.w	d5,(a0)+
-cgb_emit_selected:
-		bsr.l	cgb_emit_rgb
+		move.w	d6,(a0)+
+cgb_emit_changed_pen:
+		bfffo	d5{0:32},d7
+		bfclr	d5{d7:1}
+		move.w	d7,d1
+		add.w	d1,d1
+		move.w	(a4,d1.w),d0
+		ror.w	#8,d0
+		bsr.l	cgb_emit_amiga
+		add.w	#$180,d1
 		move.w	d1,(a0)+
 		move.w	d0,(a0)+
-cgb_emit_next:
-		addq.w	#2,d1
-		addq.w	#1,d7
-		cmp.w	#32,d7
-		bne.s	cgb_emit_changed
-		cmp.w	#Q,d5
-		beq.s	cgb_emit_changed_done
-		move.w	#bplcon3,(a0)+
-		move.w	#Q,(a0)+
-cgb_emit_changed_done:
+		tst.l	d5
+		bne.s	cgb_emit_changed_pen
 		rts
 
 cgb_copper_planes:
@@ -2725,6 +3017,8 @@ cgb_snapshot_load:
 		lea	cgb_bg_pal,a1
 		move.l	#128/4,d0
 		bsr.l	cgb_snap_in
+		move.l	#-1,cgb_aga_pending
+		move.l	#-1,cgb_aga_pending+4
 		move.l	gb_memory,a1
 		tst.b	$ff4d(a1)
 		smi	cgb_fast
@@ -2812,3 +3106,28 @@ cgb_sprx:	ds.b	160
 cgb_plane_lut:	ds.l	64*2
 cgb_plane_even_lut:	ds.l	64*2
 		even
+
+		cnop	0,4
+cgb_aga_pending:	dc.l	0,0		; BG/OBJ masks, high bit = first color.
+cgb_aga_next_y:	dc.w	0
+cgb_aga_previous:	ds.b	128
+		cnop	0,4
+cgb_aga_row_changes:	ds.l	144*2
+cgb_aga_zero_a:	dc.l	0
+cgb_aga_zero_b:	dc.l	0
+cgb_os_history:	dc.l	0
+cgb_os_dest_a:	dc.l	0
+		ds.b	12+64			; Bitmap, plane span, layout, pen map.
+cgb_os_dest_b:	dc.l	0
+		ds.b	12+64
+cgb_os_rgb_view:	dc.l	0
+cgb_os_rgb_cm:	dc.l	0
+cgb_os_rgb_last:	ds.l	64*3+2
+cgb_os_rgb_changed:	dc.b	0
+		even
+
+; Exact floor maps are independent of the shared Window pen-pair scratch.
+cgb_scale_width:dc.w	0
+cgb_scale_height:dc.w	0
+cgb_scale_xmap:	ds.b	window_max_game_x
+cgb_scale_ymap:	ds.w	window_max_game_y
